@@ -8,6 +8,7 @@
 
 mod chats;
 mod fetch;
+mod files;
 mod messages;
 mod people;
 mod plugins;
@@ -617,6 +618,7 @@ impl Worker {
             AccountCommand::Media(url) => self.media(url),
             AccountCommand::Search(query) => self.search(query),
             AccountCommand::Recordings => self.recordings(),
+            AccountCommand::Files => self.files(),
         }
     }
 

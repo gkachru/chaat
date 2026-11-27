@@ -12,7 +12,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("⌘K", "Search chats, channels and messages"),
             ("⌘F", "Find in the open conversation"),
-            ("⌘1 – ⌘5", "Chat, Teams, Calendar, Calls, Recordings"),
+            ("⌘1 – ⌘6", "Chat, Teams, Calendar, Calls, Recordings, Files"),
             ("Alt ↑ / Alt ↓", "Previous or next conversation"),
             ("⌘N", "New chat"),
             ("⌘⇧A", "Next account"),
@@ -123,6 +123,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             (Key::Num3, Section::Calendar),
             (Key::Num4, Section::Calls),
             (Key::Num5, Section::Recordings),
+            (Key::Num6, Section::Files),
         ] {
             if input.consume_key(command, key) {
                 actions.push(Action::Navigate(section));

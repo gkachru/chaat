@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 use crate::model::{
     Access, Availability, Channel, Chat, ConversationId, Meeting, Member, Message, Millis,
-    PinnedMessage, Presence, Profile, SearchHit, Team,
+    PinnedMessage, Presence, Profile, SearchHit, SharedFile, Team,
 };
 use crate::paths::AppDirs;
 use crate::sync::{Resource, Trigger};
@@ -318,6 +318,9 @@ pub enum AccountCommand {
     /// The cached messages that carry a meeting recording's link, newest
     /// first (local cache only).
     Recordings,
+    /// The files shared in cached messages, newest first (local cache
+    /// only).
+    Files,
     /// Find in one open conversation. Without `remote`, local hits only.
     /// With it (the query has paused), the local hits merged with Microsoft
     /// Search hits for the same conversation, in one event.
@@ -488,6 +491,8 @@ pub enum AccountEvent {
     },
     /// The cached recordings (`AccountCommand::Recordings`), newest first.
     Recordings(Vec<Message>),
+    /// The cached shared files (`AccountCommand::Files`), newest first.
+    Files(Vec<SharedFile>),
     SearchResults {
         query: String,
         hits: Vec<SearchHit>,

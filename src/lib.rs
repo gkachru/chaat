@@ -20,6 +20,7 @@ pub mod compose_format;
 pub mod compose_style;
 pub mod demo;
 pub mod emoji;
+pub mod files;
 pub mod graph;
 pub mod html;
 pub mod images;

@@ -405,6 +405,18 @@ pub struct Attachment {
     pub content: Option<String>,
 }
 
+/// A file shared in a cached chat or channel message, for the Files section.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SharedFile {
+    pub message_id: String,
+    pub conversation: ConversationId,
+    pub author: String,
+    pub author_id: Option<String>,
+    pub created: Millis,
+    pub name: String,
+    pub url: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Delivery {
     /// Confirmed by Graph.
@@ -845,15 +857,17 @@ pub enum Section {
     Calendar,
     Calls,
     Recordings,
+    Files,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Chats,
         Self::Teams,
         Self::Calendar,
         Self::Calls,
         Self::Recordings,
+        Self::Files,
     ];
 
     pub fn label(self) -> &'static str {
@@ -864,6 +878,7 @@ impl Section {
             Self::Calendar => "Calendar",
             Self::Calls => "Calls",
             Self::Recordings => "Recordings",
+            Self::Files => "Files",
         }
     }
 }

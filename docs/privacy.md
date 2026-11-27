@@ -13,7 +13,7 @@
   can be disabled in Settings. No Microsoft credentials or account data are
   sent to GitHub ([updates.md](updates.md)). Chaat opens a link in your
   browser only when you click it: Teams links, links in messages and cards,
-  meeting recordings on SharePoint, a plugin's **About this plugin** link and
+  meeting recordings and shared files on SharePoint, a plugin's **About this plugin** link and
   sign-in pages.
 - **Setup files** stay local. Chaat reads or writes a `.chaatsetup` file only
   where you choose, never uploads it, and never logs its path, contents or

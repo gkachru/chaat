@@ -11,6 +11,7 @@ pub mod code;
 pub mod composer_tools;
 pub mod conversation;
 pub mod emoji_picker;
+pub mod files;
 pub mod find;
 pub mod keys;
 pub mod onboarding;
@@ -385,6 +386,7 @@ fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                 Section::Calendar => calendar::list(app, ui),
                 Section::Calls => calls::list(app, ui),
                 Section::Recordings => recordings::list(app, ui),
+                Section::Files => files::list(app, ui),
             }
         });
     let width = response.response.rect.width();
@@ -429,6 +431,7 @@ fn main(app: &mut App, ui: &mut egui::Ui) {
             Section::Calendar => calendar::detail(app, ui),
             Section::Calls => calls::show(app, ui),
             Section::Recordings => recordings::show(app, ui),
+            Section::Files => files::show(app, ui),
         });
 }
 

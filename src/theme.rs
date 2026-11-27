@@ -71,6 +71,7 @@ fastframe_icons::icons! {
         User => lucide "user",
         Offline => "wifi-off",
         File => "file-text",
+        Folder => "folder",
         UserPlus => "user-plus",
         UserMinus => "user-minus",
         Image => "image",

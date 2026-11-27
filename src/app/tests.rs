@@ -2155,3 +2155,39 @@ fn a_recordings_event_replaces_the_list() {
     assert_eq!(app.recordings.len(), 1);
     assert_eq!(app.recordings[0].id, "c");
 }
+
+#[test]
+fn files_section_loads_on_navigate() {
+    let (mut app, mut commands) = app();
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    for _ in 0..2 {
+        app.apply(Action::Navigate(Section::Files), &ctx);
+        app.apply(Action::Navigate(Section::Chats), &ctx);
+    }
+    let asked = sent(&mut commands)
+        .into_iter()
+        .filter(|c| matches!(c, Command::Account(AccountCommand::Files)))
+        .count();
+    assert_eq!(asked, 2, "once per navigate, none for other sections");
+}
+
+#[test]
+fn a_files_event_replaces_the_list() {
+    let (mut app, _commands) = app();
+    let ctx = egui::Context::default();
+    let file = |id: &str| SharedFile {
+        message_id: id.into(),
+        conversation: ConversationId::Chat("c".into()),
+        author: "Ada".into(),
+        author_id: None,
+        created: 1,
+        name: "a.pdf".into(),
+        url: "https://c/a".into(),
+    };
+    app.handle(AccountEvent::Files(vec![file("a"), file("b")]), &ctx);
+    assert_eq!(app.files.len(), 2);
+    app.handle(AccountEvent::Files(vec![file("c")]), &ctx);
+    assert_eq!(app.files.len(), 1);
+    assert_eq!(app.files[0].message_id, "c");
+}

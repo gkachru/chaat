@@ -14,7 +14,10 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::model::{Channel, Chat, ConversationId, Meeting, Message, Preview, SearchHit, Team};
+use crate::model::{
+    AttachmentKind, Channel, Chat, ConversationId, Meeting, Message, Preview, SearchHit,
+    SharedFile, Team,
+};
 use crate::outbox::{OutboxEntry, StoredDraft};
 
 const SCHEMA_VERSION: i32 = 1;
@@ -419,6 +422,64 @@ impl Store {
             .collect())
     }
 
+    /// The files shared in cached messages, newest message first (a
+    /// message's files in attachment order). Skips deleted messages, cards,
+    /// quotes and files without a link. `limit` counts files. Reads the
+    /// cache only.
+    pub fn shared_files(&self, limit: usize) -> rusqlite::Result<Vec<SharedFile>> {
+        let mut query = self.db.prepare(
+            "SELECT conversation, json FROM messages
+             WHERE EXISTS (SELECT 1 FROM json_each(messages.json, '$.attachments')
+                           WHERE json_extract(value, '$.kind') = 'File')
+             ORDER BY created DESC",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut files = Vec::new();
+        for row in rows {
+            let Ok((key, json)) = row else { continue };
+            let Some(message) = from_json::<Message>(&json) else {
+                continue;
+            };
+            if message.deleted {
+                continue;
+            }
+            let Some(conversation) = message
+                .conversation
+                .clone()
+                .or_else(|| ConversationId::from_key(&key))
+            else {
+                continue;
+            };
+            for attachment in &message.attachments {
+                if attachment.kind != AttachmentKind::File {
+                    continue;
+                }
+                let Some(url) = attachment.url.clone().filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                files.push(SharedFile {
+                    message_id: message.id.clone(),
+                    conversation: conversation.clone(),
+                    author: message.author.clone(),
+                    author_id: message.author_id.clone(),
+                    created: message.created,
+                    name: attachment
+                        .name
+                        .clone()
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| "Attachment".into()),
+                    url,
+                });
+                if files.len() >= limit {
+                    return Ok(files);
+                }
+            }
+        }
+        Ok(files)
+    }
+
     /// Cached history immediately before the oldest visible message.
     pub fn messages_before(
         &self,
@@ -728,6 +789,96 @@ mod tests {
         assert_eq!(ids, ["new", "old"]);
         assert!(found.iter().all(|m| m.conversation.as_ref() == Some(&chat)));
         assert_eq!(store.recordings(1).unwrap().len(), 1);
+    }
+
+    fn attached(
+        id: &str,
+        kind: crate::model::AttachmentKind,
+        name: &str,
+        url: Option<&str>,
+    ) -> crate::model::Attachment {
+        crate::model::Attachment {
+            id: id.into(),
+            kind,
+            name: (!name.is_empty()).then(|| name.to_string()),
+            content_type: None,
+            url: url.map(str::to_string),
+            content: None,
+        }
+    }
+
+    fn with_files(mut m: Message, files: &[(&str, &str)]) -> Message {
+        m.attachments = files
+            .iter()
+            .enumerate()
+            .map(|(i, (name, url))| {
+                attached(&format!("a{i}"), AttachmentKind::File, name, Some(url))
+            })
+            .collect();
+        m
+    }
+
+    #[test]
+    fn shared_files_come_newest_first_in_attachment_order() {
+        let mut store = Store::in_memory().unwrap();
+        let chat = ConversationId::Chat("19:m@thread.v2".into());
+        store
+            .save_messages(
+                &chat,
+                &[
+                    with_files(message("old", 10, "x"), &[("a.pdf", "https://c/a")]),
+                    message("plain", 15, "hi"),
+                    with_files(
+                        message("new", 20, "y"),
+                        &[("b.docx", "https://c/b"), ("c.xlsx", "https://c/c")],
+                    ),
+                ],
+            )
+            .unwrap();
+        let found = store.shared_files(50).unwrap();
+        let names: Vec<_> = found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["b.docx", "c.xlsx", "a.pdf"]);
+        assert!(found.iter().all(|f| f.conversation == chat));
+        assert_eq!(found[0].message_id, "new");
+        assert_eq!(found[0].author, "Ada");
+        assert_eq!(found[0].author_id.as_deref(), Some("u-ada"));
+        assert_eq!(store.shared_files(2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn shared_files_skip_deleted_cards_quotes_and_missing_links() {
+        let mut store = Store::in_memory().unwrap();
+        let channel = ConversationId::Channel {
+            team: "t".into(),
+            channel: "c".into(),
+        };
+        let mut gone = with_files(message("gone", 30, "x"), &[("g.pdf", "https://c/g")]);
+        gone.deleted = true;
+        let mut mixed = with_files(message("mixed", 20, "x"), &[("", "https://c/n")]);
+        mixed
+            .attachments
+            .push(attached("n", AttachmentKind::File, "nolink.pdf", None));
+        mixed.attachments.push(attached(
+            "q",
+            AttachmentKind::Quote {
+                message_id: "q".into(),
+                author: None,
+                preview: "p".into(),
+            },
+            "quote",
+            Some("https://c/q"),
+        ));
+        mixed.attachments.push(attached(
+            "c",
+            AttachmentKind::Card,
+            "card",
+            Some("https://c/z"),
+        ));
+        store.save_messages(&channel, &[gone, mixed]).unwrap();
+        let found = store.shared_files(50).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Attachment");
+        assert_eq!(found[0].conversation, channel);
     }
 
     #[test]

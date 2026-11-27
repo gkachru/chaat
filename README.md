@@ -87,6 +87,7 @@ Chaat stays in control of what a plugin gets:
 | Local full-text search plus Microsoft Search, ⌘K switcher | ✅ Implemented |
 | Calendar, meeting reminders, Join | ✅ Implemented |
 | Meeting recordings | ✅ Links from meeting chats, in the chat and in the Recordings section (`⌘5`); open in the browser |
+| Files shared in chats and channels | ✅ The Files section (`⌘6`) lists what the cache has seen, with search, type filters and sorting; SharePoint files open in the browser |
 | Calls and meetings | ✅ In Teams on the web, in its own Edge or Chrome window beside Chaat, with the meeting chat and a call bar in Chaat; free, since the call runs in Microsoft's client ([how](docs/calling.md)) |
 | Presence, photos | ✅ Implemented |
 | Light, dark and system themes, 8 palettes, keyboard shortcuts, tray | ✅ Implemented |
@@ -179,7 +180,7 @@ development and can ask for approval again after each replacement. See
 ## Keyboard
 
 `⌘K` jump anywhere or search messages · `⌘F` find in the open conversation ·
-`⌘N` new chat · `⌘1–5` sections (Chats, Teams, Calendar, Calls, Recordings) ·
+`⌘N` new chat · `⌘1–6` sections (Chats, Teams, Calendar, Calls, Recordings, Files) ·
 `Alt ↑/↓` previous or next conversation · `⌘⇧A` cycle Unified and accounts · `Enter` send ·
 `Shift Enter` new line · `@` mention · `↑` edit last message · `⌘R` refresh ·
 `⌘,` settings · `⌘/` all shortcuts. (`⌘` is Ctrl on

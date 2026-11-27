@@ -66,7 +66,7 @@ account already open is retired.
 | `main.rs` | CLI, logging, single instance, tray, the eframe window and the window shell (`fastframe-shell`) |
 | `app.rs` | `App` state, event handling, the action reducer, optimistic sends, message merging |
 | `model.rs` | Chaat's own types (`Chat`, `Message`, `Team`, `Channel`, `Meeting`, `Presence`, `Action`, …) |
-| `ui/` | Views: rail, chat list, teams tree, conversation (virtualized history, composer, threads), find in the open conversation (`find.rs`), calendar, calls, recordings (`recordings.rs`), welcome/sign-in, settings (pages in place of the sidebar and content), overlays (⌘K switcher, new chat, dialogs), widgets, rich text |
+| `ui/` | Views: rail, chat list, teams tree, conversation (virtualized history, composer, threads), find in the open conversation (`find.rs`), calendar, calls, recordings (`recordings.rs`), shared files (`files.rs`), welcome/sign-in, settings (pages in place of the sidebar and content), overlays (⌘K switcher, new chat, dialogs), widgets, rich text |
 | `html.rs` | Teams HTML → `RichText` (a tolerant tokenizer, no browser engine) and composer markdown → HTML |
 | `cards.rs` | Adaptive Cards read for display only; never submits a card or fetches its images |
 | `compose_format.rs` | Format bar and shortcut edits on the draft text (pure text and selection in, text and selection out) |

@@ -32,6 +32,33 @@ impl App {
             found.sort_by_key(|m| std::cmp::Reverse(m.created));
             self.recordings = found;
         }
+        if self.demo && section == Section::Files {
+            let mut found: Vec<SharedFile> = self
+                .conversations
+                .iter()
+                .flat_map(|(id, view)| {
+                    view.messages.iter().filter(|m| !m.deleted).flat_map(|m| {
+                        m.attachments
+                            .iter()
+                            .filter(|a| a.kind == AttachmentKind::File)
+                            .filter_map(|a| {
+                                Some(SharedFile {
+                                    message_id: m.id.clone(),
+                                    conversation: id.clone(),
+                                    author: m.author.clone(),
+                                    author_id: m.author_id.clone(),
+                                    created: m.created,
+                                    name: a.name.clone()?,
+                                    url: a.url.clone()?,
+                                })
+                            })
+                    })
+                })
+                .collect();
+            // The sort is stable: one message's files keep their order.
+            found.sort_by_key(|f| std::cmp::Reverse(f.created));
+            self.files = found;
+        }
     }
 
     pub(in crate::app) fn apply_open_message(

@@ -187,6 +187,19 @@ impl Builder {
         self.text(author, at, body).attachments.push(attachment);
     }
 
+    /// A message that shares one file, with a SharePoint link.
+    fn file(&mut self, author: &str, at: i64, body: &str, name: &str) {
+        let url = format!("https://contoso-my.sharepoint.com/personal/demo/Documents/{name}");
+        self.text(author, at, body).attachments.push(Attachment {
+            id: format!("demo-file-{name}"),
+            kind: AttachmentKind::File,
+            name: Some(name.into()),
+            content_type: Some("reference".into()),
+            url: Some(url),
+            content: None,
+        });
+    }
+
     fn react(&mut self, emoji: &str, users: &[&str]) {
         if let Some(last) = self.messages.last_mut() {
             last.reactions.push(Reaction {
@@ -278,6 +291,12 @@ pub fn populate(app: &mut App) {
         b.react("👍", &["u-ada"]);
         b.text("u-ada", t, "Can we ship the **0.2 preview** on Friday?");
         b.text(ME, t + 2 * MINUTE, "I think so. Remaining items:\n- virtualized history for 10k+ messages\n- channel replies inline\n- reconnect the cache on account switch");
+        b.file(
+            "u-ada",
+            t + 3 * MINUTE,
+            "Here is the throttling data.",
+            "throttling-numbers.xlsx",
+        );
         b.quote(
             "u-ada",
             t + 5 * MINUTE,
@@ -318,6 +337,12 @@ pub fn populate(app: &mut App) {
             .clone();
         let rollback = b.text("u-grace", t + 30 * MINUTE, "I've drafted the rollback plan. Short version: the cache is only a cache, so a bad build can always be rolled back without losing anything.").id.clone();
         b.react("👍", &["u-ada", "u-margaret", ME]);
+        b.file(
+            "u-grace",
+            t + 35 * MINUTE,
+            "The full plan as a PDF.",
+            "rollback-plan.pdf",
+        );
         b.html("u-margaret", now - 5 * HOUR, "<p><at id=\"0\">Alex Rivera</at> can you confirm the macOS bundle is signed for the preview?</p>");
         b.text(ME, now - 5 * HOUR + 6 * MINUTE, "Ad-hoc signed for now; Developer ID signing needs the team certificate. I'll note it in the release checklist.");
         b.text(
@@ -677,6 +702,12 @@ pub fn populate(app: &mut App) {
             now - DAY,
             "New laptops arrive Monday. Install Chaat from the internal share.",
         );
+        b.file(
+            "u-alan",
+            now - 20 * HOUR,
+            "Onboarding deck for new joiners.",
+            "engineering-onboarding.pptx",
+        );
         conversations.push(b.finish());
     }
     {
@@ -697,6 +728,12 @@ pub fn populate(app: &mut App) {
         let root = b.text("u-margaret", now - DAY, "Design principles for Chaat:\n1. The conversation is the workspace\n2. Every view opens from cache instantly\n3. Dense, calm, readable");
         root.subject = Some("Principles".into());
         b.react("❤️", &[ME, "u-hedy"]);
+        b.file(
+            "u-margaret",
+            now - 10 * HOUR,
+            "Layout sketch for the chat list.",
+            "chat-list-layout.png",
+        );
         conversations.push(b.finish());
     }
 
@@ -1345,6 +1382,32 @@ mod tests {
         assert_eq!(recordings.len(), 1);
         assert_eq!(recordings[0].name, "Design review");
         assert_eq!(recordings[0].duration.as_deref(), Some("58m"));
+    }
+
+    #[test]
+    fn demo_shares_files_in_chats_and_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            crate::paths::AppDirs::under(dir.path()),
+            crate::settings::Settings::default(),
+            crate::backend::Waker::default(),
+            true,
+        );
+        app.apply(Action::Navigate(Section::Files), &egui::Context::default());
+        assert!(app.files.len() >= 4);
+        let chats = app
+            .files
+            .iter()
+            .filter(|f| matches!(f.conversation, ConversationId::Chat(_)))
+            .count();
+        assert!(chats >= 2);
+        assert!(
+            app.files
+                .iter()
+                .any(|f| matches!(f.conversation, ConversationId::Channel { .. }))
+        );
+        assert!(app.files.windows(2).all(|w| w[0].created >= w[1].created));
+        assert!(app.files.iter().all(|f| f.url.starts_with("https://")));
     }
 
     #[test]

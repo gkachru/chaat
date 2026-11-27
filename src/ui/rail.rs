@@ -278,6 +278,7 @@ fn item(ui: &mut egui::Ui, app: &App, section: Section, badge: usize) -> egui::R
             Section::Calendar => Icon::Calendar,
             Section::Calls => Icon::Phone,
             Section::Recordings => Icon::Play,
+            Section::Files => Icon::Folder,
         };
         icon.image(tint, 21.0).paint_at(ui, icon_rect);
         if badge > 0 {
@@ -290,6 +291,7 @@ fn item(ui: &mut egui::Ui, app: &App, section: Section, badge: usize) -> egui::R
         Section::Calendar => "⌘3",
         Section::Calls => "⌘4",
         Section::Recordings => "⌘5",
+        Section::Files => "⌘6",
     };
     response
         .on_hover_text(format!("{} ({shortcut})", section.label()))

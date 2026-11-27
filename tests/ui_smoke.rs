@@ -1454,7 +1454,8 @@ fn the_rail_shows_icons_without_labels() {
                     _ => None,
                 })
                 .filter(|text| {
-                    ["Chaat", "Teams", "Calendar", "Calls", "Recordings"].contains(&text.as_str())
+                    ["Chaat", "Teams", "Calendar", "Calls", "Recordings", "Files"]
+                        .contains(&text.as_str())
                 })
                 .collect();
             assert!(rail_texts.is_empty(), "rail labels painted: {rail_texts:?}");
@@ -3149,6 +3150,204 @@ fn recording_rows_have_no_chat_button() {
         find_text(&h, "Chat").is_empty(),
         "no Chat pill is painted in the list"
     );
+}
+
+// -- Files ---------------------------------------------------------------------
+
+const ADA_CHAT: &str = "19:demo-ada@unq.gbl.spaces";
+/// The newest demo file: Ada's spreadsheet, so the first row.
+const THROTTLING_URL: &str =
+    "https://contoso-my.sharepoint.com/personal/demo/Documents/throttling-numbers.xlsx";
+
+fn open_files(width: f32, theme: &ThemeChoice) -> Harness {
+    let mut h = Harness::new();
+    h.size.x = width;
+    h.app.settings.theme = theme.clone();
+    h.frames(2);
+    h.act(Action::Navigate(Section::Files));
+    h.frames(2);
+    h
+}
+
+fn count_text(h: &Harness) -> Option<String> {
+    painted_texts(h).into_iter().find(|t| {
+        t == "1 file" || (t.ends_with(" files") && t.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+#[test]
+fn files_section_draws_in_both_themes_and_widths() {
+    for width in [480.0, 720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let h = open_files(width, &theme);
+            assert!(h.app.files.len() >= 4, "the demo fills the list");
+            let texts = painted_texts(&h);
+            assert!(
+                texts.iter().any(|t| t == "throttling-numbers.xlsx"),
+                "the file row shows at {width} in {theme:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t == "Sheets") && texts.iter().any(|t| t == "More"),
+                "the chips show at {width} in {theme:?}"
+            );
+            assert_eq!(
+                count_text(&h).as_deref(),
+                Some(format!("{} files", h.app.files.len()).as_str())
+            );
+            assert_eq!(
+                h.app.files_view.selected.as_ref().map(|s| s.2.as_str()),
+                Some(THROTTLING_URL),
+                "the newest file is selected"
+            );
+            assert!(
+                !find_text(&h, "Spreadsheet").is_empty(),
+                "the card paints the kind at {width} in {theme:?}"
+            );
+            // No chip is painted past the window's right edge.
+            for text in find_text(&h, "More") {
+                assert!(text.pos.x + text.galley.size().x <= width);
+            }
+        }
+    }
+}
+
+#[test]
+fn files_filter_narrows_the_list_and_can_be_cleared() {
+    let mut h = open_files(1280.0, &ThemeChoice::Dark);
+    let all = h.app.files.len();
+    h.app.files_view.filter.kind = Some(chaat::files::Kind::Spreadsheet);
+    h.frames(2);
+    assert_eq!(count_text(&h).as_deref(), Some("1 file"));
+    h.app.files_view.filter.query = "no such file".into();
+    h.frames(2);
+    assert_eq!(count_text(&h).as_deref(), Some("0 files"));
+    assert!(!find_text(&h, "No files match.").is_empty());
+    h.app.files_view.filter.sort = chaat::files::Sort::Name;
+    let pos = ring_text_pos(&h, "Clear filters").expect("Clear filters is painted");
+    h.click(pos);
+    h.frames(2);
+    let filter = &h.app.files_view.filter;
+    assert!(filter.query.is_empty() && filter.kind.is_none());
+    assert_eq!(filter.sort, chaat::files::Sort::Name, "the sort stays");
+    assert_eq!(
+        count_text(&h).as_deref(),
+        Some(format!("{all} files").as_str())
+    );
+}
+
+#[test]
+fn files_chip_and_query_filter_by_click_and_text() {
+    let mut h = open_files(1280.0, &ThemeChoice::Dark);
+    dismiss_sign_in_card(&mut h);
+    let pos = ring_text_pos(&h, "Sheets").unwrap();
+    h.click(pos);
+    h.frames(2);
+    assert_eq!(
+        h.app.files_view.filter.kind,
+        Some(chaat::files::Kind::Spreadsheet)
+    );
+    assert_eq!(count_text(&h).as_deref(), Some("1 file"));
+    // Clicking the chip again turns it off.
+    let pos = ring_text_pos(&h, "Sheets").unwrap();
+    h.click(pos);
+    h.frames(2);
+    assert!(h.app.files_view.filter.kind.is_none());
+    // The query matches the person who shared.
+    h.app.files_view.filter.query = "grace".into();
+    h.frames(2);
+    assert_eq!(count_text(&h).as_deref(), Some("1 file"));
+    assert!(!find_text(&h, "rollback-plan.pdf").is_empty());
+}
+
+#[test]
+fn file_card_opens_copies_and_goes_to_the_message() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = open_files(1280.0, &theme);
+        dismiss_sign_in_card(&mut h);
+        let pos = ring_text_pos(&h, "Open file").expect("Open file is painted");
+        let actions = captured_click(&mut h, pos);
+        assert_eq!(open_urls(&actions), 1, "one action for Open file");
+        assert!(actions.contains(&Action::OpenUrl(THROTTLING_URL.into())));
+        let pos = ring_text_pos(&h, "Copy link").unwrap();
+        let actions = captured_click(&mut h, pos);
+        assert!(actions.contains(&Action::CopyText(THROTTLING_URL.into())));
+        let pos = ring_text_pos(&h, "Go to message").unwrap();
+        h.click(pos);
+        h.frames(3);
+        assert_eq!(
+            h.app.open,
+            Some(ConversationId::Chat(ADA_CHAT.into())),
+            "Go to message opens the chat in {theme:?}"
+        );
+    }
+}
+
+/// Opens `conversation` first, then Files with `name` selected, and clicks
+/// Go to message. Returns the harness with the actions applied but no frame
+/// drawn since, because the next frame scrolls to the message and clears
+/// `jump_to`.
+fn go_to_message_from_files(name: &str, conversation: ConversationId) -> (Harness, String) {
+    let mut h = Harness::new();
+    h.frames(2);
+    h.act(Action::OpenConversation(conversation.clone()));
+    h.act(Action::Navigate(Section::Files));
+    dismiss_sign_in_card(&mut h);
+    let file = h
+        .app
+        .files
+        .iter()
+        .find(|f| f.name == name)
+        .expect("the demo file")
+        .clone();
+    assert_eq!(file.conversation, conversation);
+    h.app.files_view.selected = Some((0, file.message_id.clone(), file.url.clone()));
+    h.frames(2);
+    assert_eq!(h.app.section, Section::Files);
+    let pos = ring_text_pos(&h, "Go to message").unwrap();
+    let actions = captured_click(&mut h, pos);
+    assert!(actions.contains(&Action::OpenMessage {
+        conversation,
+        message: file.message_id.clone(),
+    }));
+    let ctx = h.ctx.clone();
+    for action in actions {
+        h.app.apply(action, &ctx);
+    }
+    (h, file.message_id)
+}
+
+#[test]
+fn go_to_message_leaves_files_for_the_chat() {
+    let chat = ConversationId::Chat(ADA_CHAT.into());
+    let (h, message) = go_to_message_from_files("throttling-numbers.xlsx", chat.clone());
+    assert_eq!(h.app.section, Section::Chats);
+    assert_eq!(h.app.open.as_ref(), Some(&chat));
+    assert_eq!(h.app.jump_to.as_deref(), Some(message.as_str()));
+}
+
+#[test]
+fn go_to_message_leaves_files_for_the_channel() {
+    let channel = ConversationId::Channel {
+        team: "t-product".into(),
+        channel: "19:product-design@thread.tacv2".into(),
+    };
+    let (h, message) = go_to_message_from_files("chat-list-layout.png", channel.clone());
+    assert_eq!(h.app.section, Section::Teams);
+    assert_eq!(h.app.open.as_ref(), Some(&channel));
+    assert_eq!(h.app.jump_to.as_deref(), Some(message.as_str()));
+}
+
+#[test]
+fn file_card_offers_no_open_for_other_hosts() {
+    let mut h = open_files(1280.0, &ThemeChoice::Dark);
+    dismiss_sign_in_card(&mut h);
+    for file in &mut h.app.files {
+        file.url = "https://example.com/a.xlsx".into();
+    }
+    h.app.files_view.selected = None;
+    h.frames(3);
+    assert!(find_text(&h, "Open file").is_empty(), "no Open file pill");
+    assert!(!find_text(&h, "Copy link").is_empty(), "Copy link stays");
 }
 
 // -- People panel -------------------------------------------------------------

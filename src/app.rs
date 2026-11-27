@@ -22,9 +22,9 @@ use crate::backend::{
 };
 use crate::html;
 use crate::model::{
-    Access, Action, Availability, Channel, Chat, ChatKind, ConversationId, Delivery, Meeting,
-    Member, MentionRef, Message, Presence, Profile, Reaction, Ring, SearchHit, Section,
-    SettingsPage, Team, Toast, ToastKind,
+    Access, Action, AttachmentKind, Availability, Channel, Chat, ChatKind, ConversationId,
+    Delivery, Meeting, Member, MentionRef, Message, Presence, Profile, Reaction, Ring, SearchHit,
+    Section, SettingsPage, SharedFile, Team, Toast, ToastKind,
 };
 use crate::paths::AppDirs;
 use crate::settings::Settings;
@@ -365,6 +365,9 @@ pub struct Account {
     /// The cached meeting recordings for the Recordings section, newest
     /// first (a local query, see `AccountCommand::Recordings`).
     pub recordings: Vec<Message>,
+    /// The files shared in cached messages for the Files section, newest
+    /// first (a local query, see `AccountCommand::Files`).
+    pub files: Vec<SharedFile>,
     /// The recording shown in the Recordings pane, by its link. A stale or
     /// missing one falls back to the newest (`ui::recordings::selected`).
     pub selected_recording: Option<String>,
@@ -450,6 +453,7 @@ impl Account {
             my_presence: None,
             meetings: Vec::new(),
             recordings: Vec::new(),
+            files: Vec::new(),
             selected_recording: None,
             photos: HashMap::new(),
             names: HashMap::new(),
@@ -695,6 +699,8 @@ pub struct App {
     retire: Vec<usize>,
 
     pub section: Section,
+    /// The Files section's filter and selected file.
+    pub files_view: crate::ui::files::FilesView,
     /// The settings page in place of the sidebar and content, if open.
     pub settings_page: Option<SettingsPage>,
     /// The settings page shown last, to open again with ⌘,.
@@ -897,6 +903,7 @@ impl App {
             adding_from: None,
             retire: Vec::new(),
             section: Section::Chats,
+            files_view: Default::default(),
             settings_page: None,
             last_settings_page: SettingsPage::default(),
             overlay: None,
@@ -1019,6 +1026,17 @@ impl App {
         } else if self.active > index {
             self.active -= 1;
         }
+        // The Files selection names an account by index: drop a removed
+        // account's file and shift later ones.
+        self.files_view.selected =
+            self.files_view
+                .selected
+                .take()
+                .and_then(|(account, message, url)| match account.cmp(&index) {
+                    std::cmp::Ordering::Less => Some((account, message, url)),
+                    std::cmp::Ordering::Equal => None,
+                    std::cmp::Ordering::Greater => Some((account - 1, message, url)),
+                });
     }
 
     pub fn is_signed_in(&self) -> bool {
@@ -1148,6 +1166,7 @@ impl App {
             Section::Calendar => self.fetch(Resource::Calendar, trigger),
             Section::Calls => {}
             Section::Recordings => self.send_account(AccountCommand::Recordings),
+            Section::Files => self.send_account(AccountCommand::Files),
         }
     }
 
@@ -1404,6 +1423,7 @@ impl App {
             AccountEvent::Media { url, bytes } => self.handle_media(url, bytes, ctx),
             AccountEvent::Meetings { meetings, .. } => self.meetings = meetings,
             AccountEvent::Recordings(list) => self.recordings = list,
+            AccountEvent::Files(list) => self.files = list,
             AccountEvent::SearchResults {
                 query,
                 hits,
@@ -1801,3 +1821,24 @@ fn fnv(text: &str) -> u64 {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod files_view_tests {
+    use super::tests::demo_app;
+
+    #[test]
+    fn removing_an_account_fixes_the_files_selection_index() {
+        let (mut app, _dir) = demo_app();
+        assert!(app.accounts.len() >= 2);
+        let last = app.accounts.len() - 1;
+        app.files_view.selected = Some((last, "m".into(), "u".into()));
+        app.retire_slot(0);
+        assert_eq!(
+            app.files_view.selected,
+            Some((last - 1, "m".into(), "u".into()))
+        );
+        app.files_view.selected = Some((0, "m".into(), "u".into()));
+        app.retire_slot(0);
+        assert_eq!(app.files_view.selected, None);
+    }
+}
