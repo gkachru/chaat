@@ -261,8 +261,10 @@ pub fn page(browser: &Browser, url: &str, profile: Option<&str>) -> Option<Launc
 
 /// Any web link from a message or the calendar, in a normal browser tab.
 /// Only `http` and `https` with a host qualify, so the URL can never be read
-/// as a flag or name a local file or another scheme's handler.
+/// as a flag or name a local file or another scheme's handler. Spaces go as
+/// `%20`: Graph gives some SharePoint file links unencoded.
 pub fn link(browser: &Browser, url: &str, profile: Option<&str>) -> Option<Launch> {
+    let url = &url.replace(' ', "%20");
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
@@ -479,6 +481,8 @@ mod tests {
             ["--profile-directory=Work", "https://example.com/a?b=c"]
         );
         assert!(link(&edge, "http://example.com", None).is_some());
+        let spaced = link(&edge, "https://example.com/Chat Files/a b.zip", None).unwrap();
+        assert_eq!(spaced.args, ["https://example.com/Chat%20Files/a%20b.zip"]);
         for refused in [
             "--flag",
             "file:///etc/passwd",
@@ -486,7 +490,6 @@ mod tests {
             "javascript:alert(1)",
             "https://",
             "https:///path",
-            "https://example.com/a b",
             "https://example.com/\n--flag",
         ] {
             assert!(link(&edge, refused, None).is_none(), "{refused}");
