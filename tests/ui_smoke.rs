@@ -3093,7 +3093,11 @@ fn recordings_section_selects_and_shows_the_card() {
         for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
             let mut h = open_recordings(width, &theme);
             assert_eq!(
-                h.app.selected_recording.as_deref(),
+                h.app
+                    .recordings_view
+                    .selected
+                    .as_ref()
+                    .map(|s| s.1.as_str()),
                 Some(DESIGN_REVIEW_URL),
                 "the newest recording is selected at {width} in {theme:?}"
             );
@@ -3118,7 +3122,14 @@ fn recordings_section_selects_and_shows_the_card() {
             let pos = ring_text_pos(&h, "Design review").unwrap();
             let actions = captured_click(&mut h, pos);
             assert_eq!(open_urls(&actions), 0, "a row only selects");
-            assert_eq!(h.app.selected_recording.as_deref(), Some(DESIGN_REVIEW_URL));
+            assert_eq!(
+                h.app
+                    .recordings_view
+                    .selected
+                    .as_ref()
+                    .map(|s| s.1.as_str()),
+                Some(DESIGN_REVIEW_URL)
+            );
 
             let pos = ring_text_pos(&h, "Open recording").unwrap();
             let actions = captured_click(&mut h, pos);
@@ -3141,6 +3152,102 @@ fn recordings_section_selects_and_shows_the_card() {
             );
         }
     }
+}
+
+/// Gives account 1 a recording of its own, a copy of the demo one with
+/// another name and link, and draws again.
+fn add_second_account_recording(h: &mut Harness) -> String {
+    let mut message = h.app.accounts[0].recordings[0].clone();
+    let recording = message.recording.as_mut().unwrap();
+    recording.name = "Fabrikam all hands".into();
+    recording.url =
+        "https://fabrikam-my.sharepoint.com/personal/demo/Recordings/all-hands.mp4".into();
+    let url = recording.url.clone();
+    message.created -= 60_000;
+    h.app.accounts[1].recordings = vec![message];
+    h.frames(2);
+    url
+}
+
+fn recordings_count(h: &Harness) -> Option<String> {
+    painted_texts(h).into_iter().find(|t| {
+        t == "1 recording"
+            || (t.ends_with(" recordings") && t.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+#[test]
+fn recordings_search_and_sort_narrow_and_order_the_list() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = open_recordings(1280.0, &theme);
+        add_second_account_recording(&mut h);
+        assert_eq!(recordings_count(&h).as_deref(), Some("2 recordings"));
+        assert!(
+            !find_text(&h, "Newest first").is_empty(),
+            "the sort menu shows"
+        );
+        // The search matches the name.
+        h.app.recordings_view.filter.query = "all hands".into();
+        h.frames(2);
+        assert_eq!(recordings_count(&h).as_deref(), Some("1 recording"));
+        assert!(find_text(&h, "Design review").is_empty());
+        // And the meeting chat's title.
+        h.app.recordings_view.filter.query = "chaat 0.2".into();
+        h.frames(2);
+        assert_eq!(recordings_count(&h).as_deref(), Some("1 recording"));
+        // Nothing matches: Clear search brings every recording back.
+        h.app.recordings_view.filter.query = "no such meeting".into();
+        h.app.recordings_view.filter.sort = chaat::recordings::Sort::Name;
+        h.frames(2);
+        assert!(!find_text(&h, "No recordings match.").is_empty());
+        dismiss_sign_in_card(&mut h);
+        let pos = ring_text_pos(&h, "Clear search").expect("Clear search is painted");
+        h.click(pos);
+        h.frames(2);
+        assert!(h.app.recordings_view.filter.query.is_empty());
+        assert_eq!(
+            h.app.recordings_view.filter.sort,
+            chaat::recordings::Sort::Name,
+            "the sort stays"
+        );
+        assert_eq!(recordings_count(&h).as_deref(), Some("2 recordings"));
+        // By name, Design review comes before Fabrikam all hands.
+        assert_eq!(
+            h.app
+                .recordings_view
+                .selected
+                .as_ref()
+                .map(|s| s.1.as_str()),
+            Some(DESIGN_REVIEW_URL)
+        );
+    }
+}
+
+#[test]
+fn unified_recordings_merge_accounts_and_open_the_owner_chat() {
+    let mut h = open_recordings(1280.0, &ThemeChoice::Dark);
+    assert!(h.app.unified_view(), "the demo starts in Unified Chats");
+    let url = add_second_account_recording(&mut h);
+    let texts = painted_texts(&h);
+    assert!(texts.iter().any(|t| t == "Design review"));
+    assert!(texts.iter().any(|t| t == "Fabrikam all hands"));
+    // Selecting account 1's recording and opening its chat switches account.
+    h.app.recordings_view.selected = Some((1, url));
+    h.frames(2);
+    assert!(
+        painted_texts(&h).iter().any(|t| t.starts_with("Account: ")),
+        "the card names the account"
+    );
+    dismiss_sign_in_card(&mut h);
+    let pos = ring_text_pos(&h, "Open meeting chat").unwrap();
+    let actions = captured_click(&mut h, pos);
+    assert_eq!(actions.first(), Some(&Action::SwitchAccount(1)));
+    assert!(matches!(actions.get(1), Some(Action::OpenConversation(_))));
+    // Out of Unified Chats only the active account's recording shows.
+    h.act(Action::ShowAccount(0));
+    h.act(Action::Navigate(Section::Recordings));
+    h.frames(2);
+    assert_eq!(recordings_count(&h).as_deref(), Some("1 recording"));
 }
 
 #[test]

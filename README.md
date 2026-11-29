@@ -86,7 +86,7 @@ Chaat stays in control of what a plugin gets:
 | Teams and channels, threaded posts and replies | ✅ Implemented; reading channel posts needs admin consent |
 | Local full-text search plus Microsoft Search, ⌘K switcher | ✅ Implemented |
 | Calendar, meeting reminders, Join | ✅ Implemented |
-| Meeting recordings | ✅ Links from meeting chats, in the chat and in the Recordings section (`⌘5`); open in the browser |
+| Meeting recordings | ✅ Links from meeting chats, in the chat and in the Recordings section (`⌘5`), with search and sorting; open in the browser |
 | Files shared in chats and channels | ✅ The Files section (`⌘6`) lists what the cache has seen, with search, type filters and sorting; SharePoint files open in the browser |
 | Calls and meetings | ✅ In Teams on the web, in its own Edge or Chrome window beside Chaat, with the meeting chat and a call bar in Chaat; free, since the call runs in Microsoft's client ([how](docs/calling.md)) |
 | Presence, photos | ✅ Implemented |

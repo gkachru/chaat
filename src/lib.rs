@@ -32,6 +32,7 @@ pub mod paths;
 pub mod platform;
 pub mod plugin;
 pub mod realtime;
+pub mod recordings;
 pub mod relay_protocol;
 pub mod secrets;
 pub mod settings;

@@ -368,9 +368,6 @@ pub struct Account {
     /// The files shared in cached messages for the Files section, newest
     /// first (a local query, see `AccountCommand::Files`).
     pub files: Vec<SharedFile>,
-    /// The recording shown in the Recordings pane, by its link. A stale or
-    /// missing one falls back to the newest (`ui::recordings::selected`).
-    pub selected_recording: Option<String>,
     pub photos: HashMap<String, Image>,
     /// Display names Graph left out of system events, looked up by id.
     pub names: HashMap<String, String>,
@@ -454,7 +451,6 @@ impl Account {
             meetings: Vec::new(),
             recordings: Vec::new(),
             files: Vec::new(),
-            selected_recording: None,
             photos: HashMap::new(),
             names: HashMap::new(),
             names_asked: HashSet::new(),
@@ -701,6 +697,8 @@ pub struct App {
     pub section: Section,
     /// The Files section's filter and selected file.
     pub files_view: crate::ui::files::FilesView,
+    /// The Recordings section's search, sort and selected recording.
+    pub recordings_view: crate::ui::recordings::RecordingsView,
     /// The settings page in place of the sidebar and content, if open.
     pub settings_page: Option<SettingsPage>,
     /// The settings page shown last, to open again with ⌘,.
@@ -904,6 +902,7 @@ impl App {
             retire: Vec::new(),
             section: Section::Chats,
             files_view: Default::default(),
+            recordings_view: Default::default(),
             settings_page: None,
             last_settings_page: SettingsPage::default(),
             overlay: None,
@@ -1036,6 +1035,15 @@ impl App {
                     std::cmp::Ordering::Less => Some((account, message, url)),
                     std::cmp::Ordering::Equal => None,
                     std::cmp::Ordering::Greater => Some((account - 1, message, url)),
+                });
+        self.recordings_view.selected =
+            self.recordings_view
+                .selected
+                .take()
+                .and_then(|(account, url)| match account.cmp(&index) {
+                    std::cmp::Ordering::Less => Some((account, url)),
+                    std::cmp::Ordering::Equal => None,
+                    std::cmp::Ordering::Greater => Some((account - 1, url)),
                 });
     }
 
@@ -1840,5 +1848,18 @@ mod files_view_tests {
         app.files_view.selected = Some((0, "m".into(), "u".into()));
         app.retire_slot(0);
         assert_eq!(app.files_view.selected, None);
+    }
+
+    #[test]
+    fn removing_an_account_fixes_the_recordings_selection_index() {
+        let (mut app, _dir) = demo_app();
+        assert!(app.accounts.len() >= 2);
+        let last = app.accounts.len() - 1;
+        app.recordings_view.selected = Some((last, "u".into()));
+        app.retire_slot(0);
+        assert_eq!(app.recordings_view.selected, Some((last - 1, "u".into())));
+        app.recordings_view.selected = Some((0, "u".into()));
+        app.retire_slot(0);
+        assert_eq!(app.recordings_view.selected, None);
     }
 }
