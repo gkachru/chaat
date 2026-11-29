@@ -48,7 +48,11 @@ jobs:
           targets: ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      # Keyed by runner image: CI's `package` job (ubuntu-latest) shares the
+      # job id, and its build scripts need a newer glibc than 22.04 has.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
       - run: cargo build --locked --release --target ${{ matrix.target }} --bin chaat
       - name: Package Debian and Ubuntu .deb
         if: runner.os == 'Linux'
