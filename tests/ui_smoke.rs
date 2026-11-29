@@ -8531,6 +8531,17 @@ fn unified_only_centres_the_rule_between_logo_and_chats() {
         (above - below).abs() <= 1.5,
         "gap above the rule {above}, below {below}"
     );
+    // The mark is centred in the square between the rail's top and the rule.
+    let logo_top = in_rail
+        .iter()
+        .filter(|r| r.max.y < separator)
+        .map(|r| r.min.y)
+        .fold(f32::MAX, f32::min);
+    let over = logo_top - (rail_top() - 8.0);
+    assert!(
+        (over - above).abs() <= 1.5,
+        "gap over the mark {over}, under it {above}"
+    );
 }
 
 #[test]
