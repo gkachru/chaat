@@ -95,6 +95,7 @@ Chaat stays in control of what a plugin gets:
 | App updates | ✅ Daily checks and verified downloads from GitHub releases; restart when ready ([details](docs/updates.md)) |
 | Real-time updates | ✅ On open, focus and refresh. ✅ Push through a self-hostable `chaat-relay`, or through a push relay plugin with a `cloudflared` tunnel instead of a hosted relay, since Microsoft forbids polling ([why](docs/realtime.md)) |
 | Multiple accounts with a Unified view, setting your availability and status message | ✅ Implemented ([above](#every-account-in-one-window)) |
+| Pinned chats | ✅ On this device, in each account and in Unified Chats; Teams has no API to sync them |
 | Out of office (automatic replies) | ✅ In Settings and an account's menu, for accounts with an Exchange Online mailbox |
 | Plugins: push, AI agents, presence display, call alerts | ✅ Plugin host and protocol implemented. ⚠️ Each capability needs a separately installed plugin. Push: [chaat-push-relay](https://github.com/gkachru/chaat-push-relay); the others are not public yet ([above](#plugins)) |
 | Audio and video inside Chaat's own window, answering calls | ❌ No free official way: Microsoft's licence covers call media only in its own clients ([why](docs/calling.md)) |

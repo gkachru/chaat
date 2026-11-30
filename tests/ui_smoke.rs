@@ -7390,6 +7390,54 @@ fn hidden_filter_lists_and_unhides() {
 }
 
 #[test]
+fn pinned_chats_lead_the_list_in_unified_and_single_accounts() {
+    // The top of a painted heading or title in the sidebar.
+    fn top(h: &Harness, wanted: &str) -> Option<f32> {
+        find_text(h, wanted)
+            .into_iter()
+            .min_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+            .map(|text| text.pos.y)
+    }
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        for width in CHAT_ACTION_WIDTHS {
+            let mut h = themed(&theme, width);
+            assert!(h.app.unified_view(), "the demo starts in Unified Chats");
+            assert!(top(&h, "PINNED").is_none(), "no heading without pins");
+            right_click_on(&mut h, "Grace Hopper");
+            h.click(leftmost_text(&h, "Pin").expect("the menu offers Pin"));
+            assert!(h.app.settings.pinned_chats.contains(GRACE_CHAT));
+            let check = |h: &Harness, view: &str| {
+                let pinned = top(h, "PINNED").unwrap_or_else(|| panic!("Pinned in {view}"));
+                let recent = top(h, "RECENT").unwrap_or_else(|| panic!("Recent in {view}"));
+                let grace = top(h, "Grace Hopper").expect("the pinned chat is painted");
+                assert!(
+                    pinned < grace && grace < recent,
+                    "the pinned chat sits between the headings in {view} ({theme:?}, {width})"
+                );
+            };
+            check(&h, "Unified Chats");
+
+            // The same pin shows in the account that holds the chat, and
+            // not in one that does not.
+            h.act(Action::ShowAccount(0));
+            h.frames(3);
+            check(&h, "the first account");
+            let holds = h.app.accounts[1].chats.iter().any(|c| c.id == GRACE_CHAT);
+            h.act(Action::ShowAccount(1));
+            h.frames(3);
+            assert_eq!(top(&h, "PINNED").is_some(), holds, "({theme:?}, {width})");
+
+            h.act(Action::ShowAccount(0));
+            h.frames(3);
+            right_click_on(&mut h, "Grace Hopper");
+            h.click(leftmost_text(&h, "Unpin").expect("the label flips to Unpin"));
+            assert!(h.app.settings.pinned_chats.is_empty());
+            assert!(top(&h, "PINNED").is_none() && top(&h, "RECENT").is_none());
+        }
+    }
+}
+
+#[test]
 fn mark_unread_from_menu() {
     for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
         for width in CHAT_ACTION_WIDTHS {

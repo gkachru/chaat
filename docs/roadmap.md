@@ -19,7 +19,6 @@ Roughly in order. Each step lands as its own focused change with tests.
 - Adaptive Cards: input fields and Submit (display of the common elements works; inputs and Submit open in Teams).
 - Per-script fallback fonts: load only the script that visible text needs,
   instead of every fallback at once (upstream in fastframe-fonts).
-- Pinned chats in the list.
 - Translations (fastframe-i18n).
 - Signed and notarized macOS builds, a Windows installer, Flatpak and AUR.
 

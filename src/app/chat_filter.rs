@@ -166,6 +166,21 @@ pub fn unified_merged_rows(app: &App) -> Vec<(usize, usize, Vec<usize>)> {
     rows.into_iter().map(|r| r.1).collect()
 }
 
+/// A chat-list row: (account, chat index in it, other accounts holding the
+/// same chat; only Unified rows have any).
+pub type Row = (usize, usize, Vec<usize>);
+
+/// Splits chat-list rows into pinned chats and the rest, each keeping its
+/// order (newest activity first). The Hidden view has no Pinned section.
+pub fn split_pinned(app: &App, rows: Vec<Row>, hidden_only: bool) -> (Vec<Row>, Vec<Row>) {
+    let pinned = &app.settings.pinned_chats;
+    if hidden_only || pinned.is_empty() {
+        return (Vec::new(), rows);
+    }
+    rows.into_iter()
+        .partition(|r| pinned.contains(&app.accounts[r.0].chats[r.1].id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +373,53 @@ mod tests {
         let rows = unified_rows(&app);
         assert!(rows.contains(&(1, 0)));
         assert!(rows.iter().all(|&(a, i)| app.accounts[a].chats[i].hidden));
+    }
+
+    #[test]
+    fn pinned_chats_lead_in_one_account_and_in_unified() {
+        let (mut app, _dir) = crate::app::tests::demo_app();
+        // The oldest chat of the second account, so pinning visibly moves it.
+        let rows = unified_merged_rows(&app);
+        let (a, i, _) = rows.last().cloned().unwrap();
+        let id = app.accounts[a].chats[i].id.clone();
+        app.settings.pinned_chats.insert(id.clone());
+        let id_of = |app: &App, r: &Row| app.accounts[r.0].chats[r.1].id.clone();
+
+        let (pinned, rest) = split_pinned(&app, unified_merged_rows(&app), false);
+        assert_eq!(
+            pinned.iter().map(|r| id_of(&app, r)).collect::<Vec<_>>(),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(pinned.len() + rest.len(), rows.len());
+        assert!(rest.iter().all(|r| id_of(&app, r) != id));
+
+        // The same pin shows in that account on its own.
+        app.active = a;
+        let me = app.me().to_owned();
+        let single: Vec<Row> = app.accounts[a]
+            .chats
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| listed(&app, c, &me))
+            .map(|(k, _)| (a, k, Vec::new()))
+            .collect();
+        let (pinned, _) = split_pinned(&app, single, false);
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(id_of(&app, &pinned[0]), id);
+
+        // No Pinned section in the Hidden view.
+        let (pinned, rest) = split_pinned(&app, unified_merged_rows(&app), true);
+        assert!(pinned.is_empty());
+        assert_eq!(rest.len(), rows.len());
+    }
+
+    #[test]
+    fn pinned_rows_still_follow_the_filter() {
+        let (mut app, _dir) = crate::app::tests::demo_app();
+        let id = app.accounts[0].chats[0].id.clone();
+        app.settings.pinned_chats.insert(id);
+        app.unified_filter.text = "zzzz-no-such-chat".into();
+        let (pinned, rest) = split_pinned(&app, unified_merged_rows(&app), false);
+        assert!(pinned.is_empty() && rest.is_empty());
     }
 }

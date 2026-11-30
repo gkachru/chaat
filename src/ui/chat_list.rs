@@ -8,6 +8,42 @@ use crate::app::App;
 use crate::model::{Action, Chat, ChatKind, ConversationId};
 use crate::theme::{self, Icon};
 
+use crate::app::chat_filter::Row;
+
+/// The height of a Pinned or Recent heading.
+const HEADING_HEIGHT: f32 = 28.0;
+/// The tallest item, so an item whose top is this far above the viewport is
+/// surely off screen.
+const ROW_HEIGHT_MAX: f32 = theme::ROW_HEIGHT;
+
+/// One entry of the chat list: a section heading or a chat row.
+enum Item {
+    Heading(&'static str),
+    Chat(Row),
+}
+
+impl Item {
+    fn height(&self) -> f32 {
+        match self {
+            Item::Heading(_) => HEADING_HEIGHT,
+            Item::Chat(_) => theme::ROW_HEIGHT,
+        }
+    }
+}
+
+/// A section heading, aligned with the row text inset.
+fn heading(ui: &mut egui::Ui, palette: &crate::theme::Palette, text: &str) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, HEADING_HEIGHT), Sense::hover());
+    let inner = rect.shrink2(vec2(16.0, 0.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Max)),
+    );
+    widgets::section_label(&mut child, palette, text);
+}
+
 /// What the empty list says when the kind chips leave nothing to show.
 fn kind_label(groups: bool, meetings: bool) -> &'static str {
     match (groups, meetings) {
@@ -131,7 +167,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     // (account, chat index into that account's chats, other accounts that
     // hold the same chat; only Unified rows merge).
-    let visible: Vec<(usize, usize, Vec<usize>)> = if unified {
+    let visible: Vec<Row> = if unified {
         crate::app::chat_filter::unified_merged_rows(app)
     } else {
         let me = app.me().to_owned();
@@ -188,13 +224,55 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         Vec::new()
     };
+    // Pinned chats lead, under a Pinned heading; the rest follow under
+    // Recent, a heading shown only when something is pinned.
+    let (pinned, rest) = crate::app::chat_filter::split_pinned(app, visible, hidden_only);
+    let mut items: Vec<Item> = Vec::with_capacity(pinned.len() + rest.len() + 2);
+    if !pinned.is_empty() {
+        items.push(Item::Heading("Pinned"));
+        items.extend(pinned.into_iter().map(Item::Chat));
+        if !rest.is_empty() {
+            items.push(Item::Heading("Recent"));
+        }
+    }
+    items.extend(rest.into_iter().map(Item::Chat));
+    let spacing = ui.spacing().item_spacing.y;
+    // Each item's top, so only the items on screen are laid out.
+    let mut tops = Vec::with_capacity(items.len() + 1);
+    let mut y = 0.0;
+    for item in &items {
+        tops.push(y);
+        y += item.height() + spacing;
+    }
+    let total = (y - spacing).max(0.0);
     let mut actions = Vec::new();
     egui::ScrollArea::vertical()
         .id_salt("chat-list")
         .auto_shrink([false, false])
-        .show_rows(ui, theme::ROW_HEIGHT, visible.len(), |ui, range| {
-            for index in range {
-                let (j, k, others) = &visible[index];
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_height(total);
+            let first = tops
+                .partition_point(|&top| top + ROW_HEIGHT_MAX < viewport.min.y)
+                .min(items.len());
+            let last = tops.partition_point(|&top| top <= viewport.max.y);
+            let Some(&first_top) = tops.get(first) else {
+                return;
+            };
+            let rect = egui::Rect::from_x_y_ranges(
+                ui.max_rect().x_range(),
+                ui.max_rect().top() + first_top..=ui.max_rect().top() + total,
+            );
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let ui = &mut ui;
+            ui.skip_ahead_auto_ids(first);
+            for item in &items[first..last.max(first)] {
+                let (j, k, others) = match item {
+                    Item::Heading(text) => {
+                        heading(ui, &palette, text);
+                        continue;
+                    }
+                    Item::Chat(row) => row,
+                };
                 let (j, k) = (*j, *k);
                 let acct = &app.accounts[j];
                 let chat = &acct.chats[k];
@@ -216,7 +294,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let response = row(ui, app, acct, chat, me, now, j, &marks, unread);
                 response.context_menu(|ui| {
                     let mut local = Vec::new();
-                    menu(ui, app, chat, me, unread, &mut local);
+                    let pinned = app.settings.pinned_chats.contains(&chat.id);
+                    menu(ui, app, chat, me, unread, pinned, &mut local);
                     // Every copy gets the action, so read marks stay per account.
                     for a in local {
                         actions.push(for_account(active, j, a.clone()));
@@ -248,12 +327,18 @@ fn menu(
     chat: &Chat,
     me: &str,
     unread: bool,
+    pinned: bool,
     actions: &mut Vec<Action>,
 ) {
     // A fixed width: a context menu offers the whole window as room.
     ui.set_width(240.0);
     let palette = &app.palette;
     let id = chat.id.clone();
+    let label = if pinned { "Unpin" } else { "Pin" };
+    if widgets::menu_item(ui, palette, Icon::Pin, label) {
+        actions.push(Action::PinChat(id.clone(), !pinned));
+        ui.close();
+    }
     if !chat.is_notes() {
         let (icon, label, action) = if chat.hidden {
             (Icon::Eye, "Unhide", Action::UnhideChat(id.clone()))

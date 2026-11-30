@@ -1695,6 +1695,7 @@ impl App {
             }
             Action::SetNotify(settings) => self.set_notify(settings),
             Action::MuteChat(chat, muted) => self.mute_chat(chat, muted),
+            Action::PinChat(chat, pinned) => self.pin_chat(chat, pinned),
             Action::FollowAvailable { user, name, on } => self.follow_available(user, name, on),
             Action::PauseNotifications(choice) => self.pause_notifications(choice),
             Action::TestNotification => self.send_test_notification(),

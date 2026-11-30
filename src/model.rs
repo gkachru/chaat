@@ -1048,6 +1048,8 @@ pub enum Action {
     SetNotify(crate::notify::rules::NotifySettings),
     /// Mute (true) or unmute a chat on this device, by conversation id.
     MuteChat(String, bool),
+    /// Pin (true) or unpin a chat at the top of the chat list, on this device.
+    PinChat(String, bool),
     /// Notify when this person becomes available (or stop).
     FollowAvailable {
         user: String,

@@ -5,7 +5,7 @@
 //! temporary file and a rename. Secrets never go here: refresh tokens live in
 //! the OS credential store (`crate::secrets`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,9 @@ pub struct Settings {
     /// What an `agents` plugin may read and propose, by account (`oid.tid`).
     /// A missing account is fully closed.
     pub agent_access: BTreeMap<String, crate::agents::access::AgentAccess>,
+    /// Chats pinned to the top of the chat list, by chat id. Kept on this
+    /// device only: Graph has no pinned-chats API, so Teams never sees them.
+    pub pinned_chats: BTreeSet<String>,
 }
 
 /// How calls and meetings open (docs/calling.md).
@@ -236,6 +239,7 @@ impl Default for Settings {
             last_update_check: 0,
             org_label: None,
             agent_access: BTreeMap::new(),
+            pinned_chats: BTreeSet::new(),
         }
     }
 }

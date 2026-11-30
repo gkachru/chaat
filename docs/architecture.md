@@ -115,6 +115,7 @@ account already open is retired.
 | Push subscriptions this installation made and has not deleted yet (ids only) | `accounts/<account>/push-subscriptions.json` |
 | People Graph refused to follow for presence, for a week (user ids and times) | `accounts/<account>/presence-refused.json` |
 | Signed-in accounts, in order | `settings.json`, `accounts` |
+| Pinned chats (chat ids, one set for every account; never sent anywhere) | `settings.json`, `pinned_chats` |
 | What agents may read and propose, per account (`chats` and `channels`: none, selected keys or all; `propose`); closed when absent. Pending proposals are not stored | `settings.json`, `agent_access` |
 | Refresh token | OS credential store, service `app.chaat.Chaat` (on Windows, split across entries when longer than one holds) |
 | Push relay access key (shared by all accounts; kept on sign-out) | OS credential store, `relay-key`; `settings.json` records only `relay_key_set` |

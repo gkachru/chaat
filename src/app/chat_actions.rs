@@ -141,6 +141,21 @@ impl App {
     pub(super) fn keeps_unread(&self, chat: &str) -> bool {
         self.chat(chat).is_some_and(|c| c.marked_unread)
     }
+
+    /// Pins or unpins a chat on this device only (Graph has no pinned-chats
+    /// API). A chat has the same id in every account that holds it, so one
+    /// set serves each account and Unified Chats.
+    pub(super) fn pin_chat(&mut self, chat: String, pinned: bool) {
+        let set = &mut self.settings.pinned_chats;
+        let changed = if pinned {
+            set.insert(chat)
+        } else {
+            set.remove(&chat)
+        };
+        if changed {
+            self.mark_settings_dirty();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +184,23 @@ mod tests {
         };
         app.chats = vec![chat("19:a", 10), chat("19:b", 20)];
         (app, commands)
+    }
+
+    #[test]
+    fn pinning_saves_settings_and_sends_nothing() {
+        let (mut app, mut commands) = group_app();
+        let ctx = egui::Context::default();
+        app.settings_dirty = false;
+        app.apply(crate::model::Action::PinChat("19:a".into(), true), &ctx);
+        assert!(app.settings.pinned_chats.contains("19:a"));
+        assert!(app.settings_dirty);
+        app.settings_dirty = false;
+        app.apply(crate::model::Action::PinChat("19:a".into(), true), &ctx);
+        assert!(!app.settings_dirty, "pinning twice changes nothing");
+        app.apply(crate::model::Action::PinChat("19:a".into(), false), &ctx);
+        assert!(app.settings.pinned_chats.is_empty());
+        assert!(app.settings_dirty);
+        assert!(commands.try_recv().is_err(), "pins never reach Graph");
     }
 
     fn chat(id: &str, at: i64) -> Chat {
