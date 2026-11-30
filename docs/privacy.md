@@ -74,7 +74,7 @@
   - `settings.json` (config): your preferences, each account's ID and its
     rail name, icon and color, the agents allow list (`agent_access`), each
     plugin's path, file hash, approved and refused needs and non-secret
-    option values, muted chat ids, the ids and names of people you chose
+    option values, muted and pinned chat ids, the ids and names of people you chose
     "Notify when available" for, the relay address and the window's size.
   - Per account, under `accounts/<account>/` (data): `chaat.db` (the cache
     above), `account.json` (the account's ID, display name, sign-in name,
