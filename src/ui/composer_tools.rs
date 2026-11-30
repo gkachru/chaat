@@ -159,28 +159,6 @@ fn shorten_hint(hint: &str, width: f32, measure: impl Fn(&str) -> f32) -> String
     }
 }
 
-/// The markdown legend under the composer.
-const LEGEND: &str =
-    "**bold**  *italic*  `code`  > quote  - list  @ mention   ·   Shift+Enter for a new line";
-const NEWLINE_HINT: &str = "Shift+Enter for a new line";
-
-/// The line under the composer, always one line: the legend when it fits
-/// and the toolbar is off, else just the new-line hint.
-pub fn help_line(ui: &Ui, toolbar_on: bool) -> &'static str {
-    let width = ui.available_width();
-    choose_help(toolbar_on, |text| {
-        text_width(ui, text, theme::regular(11.0)) <= width
-    })
-}
-
-fn choose_help(toolbar_on: bool, fits: impl Fn(&str) -> bool) -> &'static str {
-    if !toolbar_on && fits(LEGEND) {
-        LEGEND
-    } else {
-        NEWLINE_HINT
-    }
-}
-
 fn text_width(ui: &Ui, text: &str, font: egui::FontId) -> f32 {
     ui.ctx()
         .fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER))
@@ -476,13 +454,6 @@ mod tests {
             shorten_hint("Reply to the thread", 5.0, by_chars),
             "Reply to the thread"
         );
-    }
-
-    #[test]
-    fn the_help_line_is_one_short_line_when_cramped_or_when_the_toolbar_is_on() {
-        assert_eq!(choose_help(false, |_| true), LEGEND);
-        assert_eq!(choose_help(false, |_| false), NEWLINE_HINT);
-        assert_eq!(choose_help(true, |_| true), NEWLINE_HINT);
     }
 
     #[test]

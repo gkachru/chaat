@@ -655,22 +655,6 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
                         }
                     });
                 });
-            ui.add_space(2.0);
-            // Formatting help only while typing. The line keeps its room
-            // either way, so the history doesn't move as focus changes.
-            let typing = ui.memory(|m| m.has_focus(id));
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(composer_tools::help_line(ui, format_on))
-                        .font(theme::regular(11.0))
-                        .color(if typing {
-                            palette.dim
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        }),
-                )
-                .truncate(),
-            );
         });
     ui.ctx().data_mut(|d| d.insert_temp(selected_id, selected));
     // The mention list, just above the composer.

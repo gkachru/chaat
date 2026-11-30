@@ -2698,30 +2698,20 @@ fn widest_text(h: &Harness) -> f32 {
 }
 
 #[test]
-fn formatting_help_shows_only_while_typing() {
+fn composer_has_no_formatting_help_line() {
+    // The format toolbar replaced the markdown legend under the composer.
     let mut h = Harness::new();
     h.act(Action::OpenConversation(ConversationId::Chat(
         "19:demo-ada@unq.gbl.spaces".into(),
     )));
     h.frames(3);
-    let help = |h: &Harness| {
-        painted_shapes(h)
-            .into_iter()
-            .find_map(|shape| match shape {
-                egui::epaint::Shape::Text(text) if text.galley.job.text.starts_with("**bold**") => {
-                    Some((text.galley.job.sections[0].format.color, text.pos.y))
-                }
-                _ => None,
-            })
-            .expect("the help line keeps its place")
-    };
-    let (focused, at) = help(&h);
-    assert_ne!(focused, egui::Color32::TRANSPARENT, "shown while typing");
-    // Clicking the history takes focus from the editor.
-    h.click(egui::pos2(h.app.settings.sidebar_width + 200.0, 200.0));
-    let (unfocused, moved) = help(&h);
-    assert_eq!(unfocused, egui::Color32::TRANSPARENT, "hidden otherwise");
-    assert_eq!(at, moved, "the composer doesn't change height");
+    let texts = painted_texts(&h);
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.starts_with("**bold**") || t.contains("Shift+Enter for a new line")),
+        "no help line under the composer"
+    );
 }
 
 #[test]
