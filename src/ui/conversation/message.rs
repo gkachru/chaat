@@ -433,6 +433,61 @@ fn bubble_frame(
         .rect
 }
 
+/// A forwarded message inside the bubble: "Forwarded", who wrote it and
+/// when, then its text beside an accent bar, like a quote but whole.
+fn forwarded_block(
+    ui: &mut egui::Ui,
+    app: &App,
+    forwarded: &crate::model::Forwarded,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
+    let palette = &app.palette;
+    let author = forwarded.author.clone().or_else(|| {
+        let id = forwarded.author_id.as_deref()?;
+        if app.needs_name(id) {
+            actions.push(Action::LookUpNames(vec![id.to_owned()]));
+        }
+        app.person_name(id)
+    });
+    let mut line = String::from("Forwarded");
+    if let Some(author) = &author {
+        line.push_str(" · ");
+        line.push_str(author);
+    }
+    if let Some(sent) = forwarded.sent {
+        line.push_str(" · ");
+        line.push_str(&crate::time::short_label(sent, crate::time::now()));
+    }
+    ui.label(
+        egui::RichText::new(line)
+            .font(theme::regular(12.0))
+            .color(palette.secondary),
+    );
+    let look = rich::Look {
+        size: 14.0,
+        color: palette.text,
+        jumbo: false,
+    };
+    let response = Frame::new()
+        .inner_margin(Margin {
+            left: 10,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            rich::show(ui, app, &forwarded.body, &look, width - 10.0, actions);
+        })
+        .response;
+    let bar = egui::Rect::from_min_max(
+        response.rect.left_top(),
+        egui::pos2(response.rect.left() + 3.0, response.rect.bottom()),
+    );
+    ui.painter()
+        .rect_filled(bar, CornerRadius::same(2), palette.accent);
+}
+
 /// A message's content below its header: quote, text, attachments,
 /// delivery state. Reactions go below it.
 pub(super) fn body(
@@ -470,6 +525,9 @@ pub(super) fn body(
                 message: message_id.clone(),
             });
         }
+    }
+    if let Some(forwarded) = &message.forwarded {
+        forwarded_block(ui, app, forwarded, width, actions);
     }
     let look = rich::Look {
         size: 14.0,

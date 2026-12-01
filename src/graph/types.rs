@@ -117,6 +117,17 @@ pub struct Attachment {
     pub name: Option<String>,
 }
 
+/// The `content` (a JSON string) of a `forwardedMessageReference`
+/// attachment: the forwarded message as it was. Graph documents the
+/// content type; these fields follow its example in chatmessage-get.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ForwardedMessage {
+    pub original_message_content: Option<String>,
+    pub original_sent_date_time: Option<String>,
+    pub original_message_sender: Option<IdentitySet>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Reaction {

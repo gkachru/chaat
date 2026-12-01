@@ -4,8 +4,8 @@ use super::types as g;
 use crate::html;
 use crate::model::{
     Attachment, AttachmentKind, AutoReplies, Availability, Channel, ChannelKind, Chat, ChatKind,
-    ConversationId, ExternalAudience, Meeting, Member, Message, OutOfOffice, PinnedMessage,
-    Presence, Preview, Profile, Reaction, Team, reaction_emoji,
+    ConversationId, ExternalAudience, Forwarded, Meeting, Member, Message, OutOfOffice,
+    PinnedMessage, Presence, Preview, Profile, Reaction, Team, reaction_emoji,
 };
 use crate::time::{parse_civil, parse_iso};
 
@@ -388,45 +388,33 @@ pub fn message(
             channel: identity.channel_id.clone()?,
         })
     });
-    if let Some(conversation) = &conversation {
+    // Where this message's own images live on Graph.
+    let hosted = conversation.as_ref().map(|conversation| {
+        format!(
+            "{}/{}/hostedContents/",
+            base,
+            message_path(conversation, &message.id, message.reply_to_id.as_deref())
+        )
+    });
+    if let Some(hosted) = &hosted {
         for block in &mut body.blocks {
             if let html::Block::Image { src, .. } = block
                 && let Some(content) = src
                     .strip_prefix("../hostedContents/")
                     .and_then(|s| s.strip_suffix("/$value"))
             {
-                let path = match conversation {
-                    ConversationId::Chat(chat) => format!(
-                        "chats/{}/messages/{}",
-                        super::segment(chat),
-                        super::segment(&message.id)
-                    ),
-                    ConversationId::Channel { team, channel } => {
-                        let base = format!(
-                            "teams/{}/channels/{}/messages",
-                            super::segment(team),
-                            super::segment(channel)
-                        );
-                        match &message.reply_to_id {
-                            Some(root) => format!(
-                                "{}/{}/replies/{}",
-                                base,
-                                super::segment(root),
-                                super::segment(&message.id)
-                            ),
-                            None => format!("{}/{}", base, super::segment(&message.id)),
-                        }
-                    }
-                };
-                *src = format!(
-                    "{}/{}/hostedContents/{}/$value",
-                    base,
-                    path,
-                    super::segment(content)
-                );
+                *src = format!("{hosted}{}/$value", super::segment(content));
             }
         }
     }
+    let forwarded = if deleted || system {
+        None
+    } else {
+        message
+            .attachments
+            .iter()
+            .find_map(|attachment| forwarded(attachment, hosted.as_deref()))
+    };
     let created = message
         .created_date_time
         .as_deref()
@@ -489,6 +477,7 @@ pub fn message(
                 .is_some_and(|m| m.conversation.is_some())
         }),
         body,
+        forwarded,
         reactions,
         attachments,
         replies,
@@ -497,6 +486,87 @@ pub fn message(
         conversation,
         delivery: Default::default(),
     }
+}
+
+/// A message's path on Graph: in a chat, a channel post, or a reply.
+fn message_path(conversation: &ConversationId, id: &str, reply_to: Option<&str>) -> String {
+    match conversation {
+        ConversationId::Chat(chat) => format!(
+            "chats/{}/messages/{}",
+            super::segment(chat),
+            super::segment(id)
+        ),
+        ConversationId::Channel { team, channel } => {
+            let base = format!(
+                "teams/{}/channels/{}/messages",
+                super::segment(team),
+                super::segment(channel)
+            );
+            match reply_to {
+                Some(root) => format!(
+                    "{}/{}/replies/{}",
+                    base,
+                    super::segment(root),
+                    super::segment(id)
+                ),
+                None => format!("{}/{}", base, super::segment(id)),
+            }
+        }
+    }
+}
+
+/// The message a `forwardedMessageReference` attachment carries. Teams
+/// copies the original's images onto the forward, and their addresses point
+/// at the forward's own hosted content (`hosted`, which ends in `/`): those
+/// load like any inline image. Any other image would belong to a message
+/// elsewhere, possibly in a chat the person isn't in, so it is left out
+/// with a note rather than fetched.
+fn forwarded(attachment: &g::Attachment, hosted: Option<&str>) -> Option<Box<Forwarded>> {
+    if attachment.content_type.as_deref() != Some("forwardedMessageReference") {
+        return None;
+    }
+    let content: g::ForwardedMessage = attachment
+        .content
+        .as_deref()
+        .and_then(|c| serde_json::from_str(c).ok())
+        .unwrap_or_default();
+    let mut body = html::parse(
+        content
+            .original_message_content
+            .as_deref()
+            .unwrap_or_default(),
+    );
+    let before = body.blocks.len();
+    body.blocks.retain(|block| match block {
+        html::Block::Image { src, .. } => hosted.is_some_and(|hosted| {
+            src.strip_prefix(hosted)
+                .and_then(|rest| rest.strip_suffix("/$value"))
+                .is_some_and(|id| !id.is_empty() && !id.contains(['/', '?', '#']))
+        }),
+        _ => true,
+    });
+    if body.blocks.len() != before {
+        body.blocks.push(html::Block::Paragraph(vec![html::Span {
+            text: "Some images in this forwarded message open in Teams.".into(),
+            style: html::Style {
+                italic: true,
+                ..Default::default()
+            },
+        }]));
+    }
+    let sender = content.original_message_sender.as_ref();
+    Some(Box::new(Forwarded {
+        author_id: sender.and_then(|s| s.id()).map(str::to_owned),
+        author: sender
+            .and_then(|s| s.name())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
+        sent: content
+            .original_sent_date_time
+            .as_deref()
+            .and_then(parse_iso),
+        body,
+    }))
 }
 
 fn attachment(attachment: &g::Attachment) -> Option<Attachment> {
@@ -526,6 +596,8 @@ fn attachment(attachment: &g::Attachment) -> Option<Attachment> {
                     .unwrap_or_default(),
             }
         }
+        // Shown as the message's `forwarded`, not as an attachment.
+        Some("forwardedMessageReference") => return None,
         Some("reference") => AttachmentKind::File,
         Some(kind) if kind.starts_with("application/vnd.microsoft.card") => AttachmentKind::Card,
         Some("application/vnd.microsoft.teams.messaging-announcementBanner") => return None,
@@ -1093,6 +1165,83 @@ mod tests {
             .to_plain(),
             "Call ended"
         );
+    }
+
+    #[test]
+    fn forwarded_messages_carry_the_original() {
+        // Graph's example (chatmessage-get, "a forwarded message").
+        let raw: g::ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": "1727881384530", "messageType": "message",
+            "body": {"contentType": "html", "content": "<attachment id=\"1727881360458\"></attachment>"},
+            "attachments": [{
+                "id": "1727881360458", "contentType": "forwardedMessageReference",
+                "contentUrl": null, "name": null,
+                "content": "{\"originalMessageId\":\"1727881360458\",\"originalMessageContent\":\"\\n<p>hello</p>\\n\",\"originalConversationId\":\"19:97641583cf154265a237da28ebbde27a@thread.v2\",\"originalSentDateTime\":\"2024-10-02T15:02:40.458+00:00\",\"originalMessageSender\":{\"application\":null,\"device\":null,\"user\":{\"userIdentityType\":\"aadUser\",\"tenantId\":\"2432b57b-0abd-43db-aa7b-16eadd115d34\",\"id\":\"28c10244-4bad-4fda-993c-f332faef94f0\",\"displayName\":null}}}"
+            }]
+        }))
+        .unwrap();
+        let message = message(raw, None, "u-me", crate::graph::GRAPH_BASE);
+        let forwarded = message.forwarded.as_deref().expect("forwarded");
+        assert_eq!(forwarded.body.to_plain().trim(), "hello");
+        assert_eq!(forwarded.author, None, "Graph left the name out");
+        assert_eq!(
+            forwarded.author_id.as_deref(),
+            Some("28c10244-4bad-4fda-993c-f332faef94f0")
+        );
+        assert_eq!(forwarded.sent, parse_iso("2024-10-02T15:02:40.458+00:00"));
+        assert!(message.attachments.is_empty(), "not an empty attachment");
+        assert_eq!(message.preview_text(), "hello");
+    }
+
+    #[test]
+    fn forwarded_images_are_left_out_with_a_note() {
+        let content = serde_json::json!({
+            "originalMessageContent": "<p>look</p><img src=\"../hostedContents/1/$value\">",
+            "originalMessageSender": {"user": {"id": "u-ada", "displayName": "Ada"}}
+        })
+        .to_string();
+        let raw: g::ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": "m", "messageType": "message",
+            "body": {"contentType": "html", "content": "<attachment id=\"a\"></attachment>"},
+            "attachments": [{"id": "a", "contentType": "forwardedMessageReference", "content": content}]
+        }))
+        .unwrap();
+        let message = message(
+            raw,
+            Some(&ConversationId::Chat("chat".into())),
+            "u-me",
+            crate::graph::GRAPH_BASE,
+        );
+        let forwarded = message.forwarded.as_deref().unwrap();
+        assert_eq!(forwarded.author.as_deref(), Some("Ada"));
+        assert_eq!(forwarded.body.images().count(), 0, "nothing to fetch");
+        assert!(forwarded.body.to_plain().contains("open in Teams"));
+    }
+
+    #[test]
+    fn forwarded_images_copied_onto_the_forward_load_and_others_stay_out() {
+        // As Teams sends it: the forward's own hosted content, absolute.
+        let own = "https://graph.microsoft.com/v1.0/chats/19:a_b@unq.gbl.spaces/messages/1796028852566/hostedContents/aWQ9LHR5cGU9MQ==/$value";
+        let elsewhere = "https://graph.microsoft.com/v1.0/chats/19:other@thread.v2/messages/1/hostedContents/aW1n/$value";
+        let outside = "https://outside.example/chats/19:a_b@unq.gbl.spaces/messages/1796028852566/hostedContents/x/$value";
+        let content = serde_json::json!({
+            "originalMessageContent": format!(
+                "<div><img src=\"{own}\" style=\"width:4032px; height:3024px\"><img src=\"{elsewhere}\"><img src=\"{outside}\"></div>"
+            ),
+        })
+        .to_string();
+        let raw: g::ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": "1796028852566", "messageType": "message",
+            "chatId": "19:a_b@unq.gbl.spaces",
+            "body": {"contentType": "html", "content": "<attachment id=\"1\"></attachment>"},
+            "attachments": [{"id": "1", "contentType": "forwardedMessageReference", "content": content}]
+        }))
+        .unwrap();
+        let message = message(raw, None, "u-me", crate::graph::GRAPH_BASE);
+        let forwarded = message.forwarded.as_deref().unwrap();
+        let images: Vec<&str> = forwarded.body.images().collect();
+        assert_eq!(images, vec![own], "only the forward's own image");
+        assert!(forwarded.body.to_plain().contains("open in Teams"));
     }
 
     #[test]

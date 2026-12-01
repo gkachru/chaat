@@ -427,6 +427,18 @@ pub enum Delivery {
     Failed,
 }
 
+/// A forwarded message as it was (Graph `forwardedMessageReference`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Forwarded {
+    pub author_id: Option<String>,
+    /// Graph may leave the name out; then it is looked up by id.
+    pub author: Option<String>,
+    pub sent: Option<Millis>,
+    /// Images only when Teams copied them onto the forward (see
+    /// `graph::convert::forwarded`).
+    pub body: RichText,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
@@ -476,6 +488,9 @@ pub struct Message {
     #[serde(default)]
     pub mentions_everyone: bool,
     pub body: RichText,
+    /// The message this one forwards, shown inside the bubble.
+    #[serde(default)]
+    pub forwarded: Option<Box<Forwarded>>,
     pub reactions: Vec<Reaction>,
     pub attachments: Vec<Attachment>,
     /// Channel posts: replies loaded with the root.
@@ -493,11 +508,18 @@ impl Message {
         self.author_id.as_deref() == Some(user)
     }
 
-    /// What the chat list shows for a message: its text, or its files.
+    /// What the chat list shows for a message: its text, the text it
+    /// forwards, or its files.
     pub fn preview_text(&self) -> String {
         let text = self.body.summary(140);
         if !text.is_empty() {
             return text;
+        }
+        if let Some(forwarded) = &self.forwarded {
+            let text = forwarded.body.summary(140);
+            if !text.is_empty() {
+                return text;
+            }
         }
         let files: Vec<&str> = self
             .attachments

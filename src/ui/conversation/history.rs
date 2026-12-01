@@ -23,6 +23,11 @@ fn estimate(message: &Message, width: f32, grouped: bool) -> f32 {
     if message.quote().is_some() {
         height += 54.0;
     }
+    if let Some(forwarded) = &message.forwarded {
+        let chars = forwarded.body.to_plain().chars().count() as f32;
+        height += 22.0 + (chars / per_line).ceil().max(1.0) * 20.0;
+        height += forwarded.body.images().count() as f32 * 180.0;
+    }
     height += message.body.images().count() as f32 * 180.0;
     for attachment in &message.attachments {
         if attachment.kind == AttachmentKind::Card {

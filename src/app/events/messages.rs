@@ -168,7 +168,7 @@ impl App {
             .map(|m| NoticeItem {
                 message: m.id.clone(),
                 author: Some(m.author.clone()),
-                text: m.body.summary(140),
+                text: m.preview_text(),
                 mentions_me: m.mentions(&me),
                 urgent: m.urgent,
                 created: m.created,

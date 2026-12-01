@@ -1358,6 +1358,39 @@ fn prepending_history_preserves_the_visible_row() {
 }
 
 #[test]
+fn forwarded_messages_show_their_text_and_author() {
+    each_view(|h| {
+        let chat = first_chat(h);
+        h.act(Action::OpenConversation(chat.clone()));
+        let entry = h.app.conversations.get_mut(&chat).unwrap();
+        let mut message = entry.messages.last().unwrap().clone();
+        message.id = "forward".into();
+        message.created += 1;
+        message.body = chaat::html::RichText::default();
+        message.attachments.clear();
+        message.reactions.clear();
+        message.forwarded = Some(Box::new(chaat::model::Forwarded {
+            author_id: Some("u-somebody".into()),
+            author: Some("Grace Hopper".into()),
+            sent: Some(message.created - 60_000),
+            body: chaat::html::RichText::plain("The forwarded words"),
+        }));
+        entry.messages.push(message);
+        entry.layout.invalidate();
+        h.app.scroll_to_end = 4;
+        h.frames(6);
+        assert_eq!(find_text(h, "The forwarded words").len(), 1);
+        assert!(
+            painted_texts(h)
+                .iter()
+                .any(|t| t.starts_with("Forwarded · Grace Hopper · ")),
+            "{:?}",
+            painted_texts(h)
+        );
+    });
+}
+
+#[test]
 fn fresh_messages_after_opening_keep_the_view_at_the_end() {
     each_view(|h| {
         let chat = first_chat(h);
