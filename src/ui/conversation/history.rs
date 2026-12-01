@@ -319,14 +319,6 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                             ui.add_space(remaining);
                         }
                         ui.add_space(4.0);
-                        if scroll_to_end && jump.is_none() {
-                            let end = egui::Rect::from_min_size(ui.cursor().min, vec2(1.0, 1.0));
-                            ui.scroll_to_rect_animation(
-                                end,
-                                Some(Align::BOTTOM),
-                                egui::style::ScrollAnimation::none(),
-                            );
-                        }
                         // The bar waits until the pointer rests on a
                         // message, so scrolling past bubbles shows nothing.
                         // A bar already showing stays.
@@ -391,6 +383,24 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                 .data_mut(|d| d.remove::<(String, egui::Rect)>(hover_id));
                         }
                     });
+                if scroll_to_end && jump.is_none() {
+                    // Aim at the very end of the content, bottom margin
+                    // included, and a little past it: egui clamps the
+                    // offset to its maximum, and only an offset exactly
+                    // there turns stick_to_bottom on, which then follows
+                    // the messages Graph adds after the cached ones.
+                    // ScrollArea adds item spacing to an aligned target;
+                    // cancel that here.
+                    let bottom = ui.min_rect().bottom() - scroll_spacing + 0.5;
+                    ui.scroll_to_rect_animation(
+                        egui::Rect::from_min_max(
+                            egui::pos2(ui.min_rect().left(), bottom - 1.0),
+                            egui::pos2(ui.min_rect().left() + 1.0, bottom),
+                        ),
+                        Some(Align::BOTTOM),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
             });
         // Whether the view sits at the end, for the next frame.
         let at_end =

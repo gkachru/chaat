@@ -1358,6 +1358,59 @@ fn prepending_history_preserves_the_visible_row() {
 }
 
 #[test]
+fn fresh_messages_after_opening_keep_the_view_at_the_end() {
+    each_view(|h| {
+        let chat = first_chat(h);
+        h.act(Action::OpenConversation(chat.clone()));
+        let now = chaat::time::now();
+        let entry = h.app.conversations.get_mut(&chat).unwrap();
+        entry.messages = (0..80)
+            .map(|i| chaat::model::Message {
+                id: format!("cached-{i}"),
+                created: now - (90 - i) * 60_000,
+                body: chaat::html::RichText::plain(
+                    "A cached message with enough text to occupy a complete row.",
+                ),
+                ..Default::default()
+            })
+            .collect();
+        entry.layout.invalidate();
+        h.app.scroll_to_end = 4;
+        // The opening's end-scroll runs out before Graph answers.
+        h.frames(10);
+        let at_end_id = egui::Id::new(("chaat-history-at-end", chat.key()));
+        let at_end = |h: &Harness| h.ctx.data(|d| d.get_temp::<bool>(at_end_id));
+        assert_eq!(at_end(h), Some(true), "opened at the end");
+        let fresh: Vec<_> = (0..4)
+            .map(|i| chaat::model::Message {
+                id: format!("fresh-{i}"),
+                created: now - (8 - i) * 60_000,
+                body: chaat::html::RichText::plain(&format!(
+                    "Fresh message {i}\nthat arrived from Graph\nafter the cache."
+                )),
+                ..Default::default()
+            })
+            .collect();
+        h.app.handle(
+            chaat::backend::AccountEvent::Messages {
+                conversation: chat.clone(),
+                messages: fresh,
+                merge: chaat::backend::Merge::Changes,
+                more: None,
+                cached: false,
+            },
+            &h.ctx,
+        );
+        h.frames(4);
+        assert_eq!(
+            at_end(h),
+            Some(true),
+            "still at the end after fresh messages"
+        );
+    });
+}
+
+#[test]
 fn kind_chips_filter_the_chat_list_and_stack_with_unread() {
     use chaat::model::ChatKind;
 
