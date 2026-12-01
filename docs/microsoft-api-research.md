@@ -45,6 +45,7 @@ undocumented Teams endpoints.
 | Mark chat as unread | `POST /chats/{id}/markChatUnreadForUser` with Chat.ReadWrite. No change notification |
 | Pinned messages | `GET /chats/{id}/pinnedMessages?$expand=message` (Chat.Read or Chat.ReadWrite), `POST /chats/{id}/pinnedMessages` (ChatMessage.Send), `DELETE /chats/{id}/pinnedMessages/{id}` (Chat.ReadWrite). Chats only. No change notification; the system messages for a pin or unpin arrive with the chat's messages, and Chaat fetches the pins again when it sees one |
 | Pinned chats | No documented endpoint (checked 2026-11-30): Graph pins messages inside a chat, not chats in the list, and `chat.viewpoint` carries only `isHidden` and the read time. Chaat keeps its own pins in settings |
+| Read receipts | No documented way to see whether other members read a message (checked 2026-12-01, v1.0 and beta). [`chatViewpoint`][viewpoint] has only `isHidden` and `lastMessageReadDateTime`, "up until which the current user has read" the chat, and only List chats returns it. [`aadUserConversationMember`][conv-member] has no read time; [`chatMessage`][chat-message] has no read, seen or receipt property; [chat message notifications][notifications] cover create, update and delete only. Teams [read receipts for bots][bot-receipts] reach an app only in a person's 1:1 chat with that bot, through the application RSC permission `ChatMessageReadReceipt.Read.Chat`, so they do not apply to chats between people. Nothing in the Graph changelog adds it. Chaat shows only your own read time |
 | Status message expiry | `setStatusMessage` takes an optional `expiryDateTime` (a `dateTime` and `timeZone`). Chaat sends the time in UTC. Presence.ReadWrite |
 | Chat message links | `webUrl` is null for chat messages in Microsoft's samples, so Chaat builds a Teams deep link from the chat and message IDs. Channel messages carry a `webUrl`, which Chaat uses as is |
 | [Automatic replies][auto-replies] | `GET /me/mailboxSettings/automaticRepliesSetting` and `PATCH /me/mailboxSettings` with `MailboxSettings.ReadWrite` (user-consentable). Messages are HTML; Chaat writes the schedule in UTC. Teams derives its Out of Office state from these replies; how soon Teams shows a change is not documented. Chaat treats 404 and `MailboxNotEnabledForRESTAPI` as "no Exchange Online mailbox" (error codes not tested against a real tenant) |
@@ -170,6 +171,10 @@ and works with Microsoft Teams; names and artwork must not imply endorsement.
 [auto-replies]: https://learn.microsoft.com/en-us/graph/api/user-update-mailboxsettings?view=graph-rest-1.0
 [search]: https://learn.microsoft.com/en-us/graph/search-concept-chat-messages
 [uploads]: https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession?view=graph-rest-1.0
+[viewpoint]: https://learn.microsoft.com/en-us/graph/api/resources/chatviewpoint?view=graph-rest-1.0
+[conv-member]: https://learn.microsoft.com/en-us/graph/api/resources/aaduserconversationmember?view=graph-rest-beta
+[chat-message]: https://learn.microsoft.com/en-us/graph/api/resources/chatmessage?view=graph-rest-beta
+[bot-receipts]: https://learn.microsoft.com/en-us/microsoftteams/platform/bots/build-conversational-capability
 [notifications]: https://learn.microsoft.com/en-us/graph/teams-changenotifications-chatmessage
 [polling]: https://learn.microsoft.com/en-us/graph/api/resources/teams-api-overview?view=graph-rest-1.0#polling-requirements
 [throttling]: https://learn.microsoft.com/en-us/graph/throttling
