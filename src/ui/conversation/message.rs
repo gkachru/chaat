@@ -213,11 +213,13 @@ pub(super) fn message_row(
         start,
         egui::pos2(start.x + width, response.response.rect.bottom()),
     );
+    let ticked = mine && read_tick(ui, app, conversation, message, bubble);
     // A grouped message shows its time beside the bubble on hover.
     if grouped && ui.rect_contains_pointer(rect) {
+        let tick_room = if ticked { TICK + TICK_GAP } else { 0.0 };
         let (at, align) = if mine {
             (
-                egui::pos2(bubble.left() - 8.0, bubble.center().y),
+                egui::pos2(bubble.left() - 8.0 - tick_room, bubble.center().y),
                 egui::Align2::RIGHT_CENTER,
             )
         } else {
@@ -246,6 +248,54 @@ pub(super) fn message_row(
     }
     find::outline_current(ui, app, &message.id, bubble);
     (rect, bubble)
+}
+
+/// The size of the read tick beside the person's own messages.
+const TICK: f32 = 14.0;
+/// The gap between the tick and the bubble.
+const TICK_GAP: f32 = 6.0;
+
+/// Draws how far others have read one of the person's messages, left of its
+/// bottom corner: one check when sent, two once someone has read it (in the
+/// accent colour once everyone has), with "Seen by ..." on hover. Only in
+/// chats that show read receipts; returns whether it drew.
+fn read_tick(
+    ui: &egui::Ui,
+    app: &App,
+    conversation: &ConversationId,
+    message: &Message,
+    bubble: egui::Rect,
+) -> bool {
+    let ConversationId::Chat(chat) = conversation else {
+        return false;
+    };
+    if message.deleted || message.delivery != Delivery::Sent || !bubble.is_positive() {
+        return false;
+    }
+    let Some(state) = app.read_state(chat, message.created) else {
+        return false;
+    };
+    let palette = &app.palette;
+    let (icon, color) = match (state.seen, state.everyone) {
+        (true, true) => (Icon::CheckCheck, palette.accent),
+        (true, false) => (Icon::CheckCheck, palette.secondary),
+        _ => (Icon::Check, palette.dim),
+    };
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(
+            bubble.left() - TICK_GAP - TICK,
+            bubble.bottom() - TICK - 4.0,
+        ),
+        egui::Vec2::splat(TICK),
+    );
+    icon.image(color, TICK).paint_at(ui, rect);
+    ui.interact(
+        rect,
+        egui::Id::new(("chaat-read-tick", &message.id)),
+        Sense::hover(),
+    )
+    .on_hover_text(state.label);
+    true
 }
 
 /// The author, time and importance over a group of messages. The person's

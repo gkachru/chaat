@@ -47,6 +47,7 @@ fn need_words(need: &str) -> &'static str {
         "typing" => {
             "which chat you are typing in, so others can see you typing, never what you type"
         }
+        "receipts" => "which chat you have open, so it can show who has read your messages",
         _ => "something Chaat does not know",
     }
 }

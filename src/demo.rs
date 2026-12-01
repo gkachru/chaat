@@ -1331,6 +1331,43 @@ pub fn populate_typing(app: &mut App, chat: &str, users: &[&str]) {
     }
 }
 
+/// For tests: a read receipts plugin that is on, running and live for the
+/// active account. The normal demo has none.
+pub fn populate_receipts_plugin(app: &mut App) {
+    use crate::plugin::event::AccountServices;
+    use crate::plugin::registry::Capability;
+    use crate::settings::PluginEntry;
+
+    app.settings.plugins.push(PluginEntry {
+        id: "demo-receipts".into(),
+        path: "plugins/receipts.exe".into(),
+        enabled: true,
+        ..Default::default()
+    });
+    let account = app.id.clone().unwrap_or_default();
+    let state = app.plugins.entry("demo-receipts".into()).or_default();
+    state.running = true;
+    state.offers = vec![Capability::ReadReceipts];
+    state.listening = vec![account.clone()];
+    state.listening_services.insert(
+        account,
+        AccountServices {
+            services: Some(vec!["receipts".into()]),
+            unavailable: Vec::new(),
+        },
+    );
+}
+
+/// For tests: members of `chat` of the active account have read up to these
+/// times, as if the read receipts plugin had just said so.
+pub fn populate_receipts(app: &mut App, chat: &str, members: &[(&str, Millis)]) {
+    let members: Vec<(String, Millis)> = members
+        .iter()
+        .map(|(user, read)| ((*user).to_owned(), *read))
+        .collect();
+    app.receipts.merge(chat, &members);
+}
+
 /// The demo chat the agent samples sit in.
 pub const AGENTS_CHAT: &str = "19:demo-ada@unq.gbl.spaces";
 

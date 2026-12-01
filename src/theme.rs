@@ -58,6 +58,7 @@ fastframe_icons::icons! {
         LogOut => lucide "log-out",
         Alert => lucide "circle-alert",
         Check => lucide "check",
+        CheckCheck => "check-check",
         ChevronDown => lucide "chevron-down",
         ChevronUp => lucide "chevron-up",
         ChevronRight => lucide "chevron-right",

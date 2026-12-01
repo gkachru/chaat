@@ -20,8 +20,24 @@ pub struct AccountServices {
     /// not say, which means calls.
     pub services: Option<Vec<String>>,
     /// Services it cannot provide, each with a reason from the protocol's
-    /// fixed list (`network`, `sign-in`, `host`, `registrar`).
+    /// fixed list (`network`, `sign-in`, `host`, `registrar`,
+    /// `teams-setting`).
     pub unavailable: Vec<(String, String)>,
+}
+
+/// The most members one `receipts` message may carry; the rest are dropped.
+/// Read receipts stop at 20 people, so this is generous.
+pub const RECEIPT_MEMBERS_LIMIT: usize = 32;
+
+/// Why a chat shows no read receipts, from `receipts_off`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiptsOff {
+    /// The person's own Teams read receipts are off.
+    SettingOff,
+    /// Teams keeps none for this chat (a meeting chat, say).
+    NotAvailable,
+    /// More than 20 people.
+    TooLarge,
 }
 
 /// Something a plugin did, for the app to act on.
@@ -87,6 +103,20 @@ pub enum PluginEvent {
         conversation: String,
         sender: String,
         start: bool,
+    },
+    /// How far members of a chat have read: user object id and the time (Unix
+    /// milliseconds) up to which they have read. Ids passed their shape
+    /// checks; whether the chat exists is Chaat's to decide.
+    Receipts {
+        account: String,
+        conversation: String,
+        members: Vec<(String, i64)>,
+    },
+    /// A chat shows no read receipts.
+    ReceiptsOff {
+        account: String,
+        conversation: String,
+        reason: ReceiptsOff,
     },
     /// A read request from the agents plugin, for one account.
     AgentQuery {
@@ -289,8 +319,50 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
                 _ => return None,
             },
         }),
+        PluginMessage::Receipts {
+            account,
+            conversation,
+            members,
+        } => Some(PluginEvent::Receipts {
+            account: account_id(&account)?,
+            conversation: chat_conversation_id(&conversation)?,
+            members: receipt_members(&members)?,
+        }),
+        PluginMessage::ReceiptsOff {
+            account,
+            conversation,
+            reason,
+        } => Some(PluginEvent::ReceiptsOff {
+            account: account_id(&account)?,
+            conversation: chat_conversation_id(&conversation)?,
+            reason: match reason.as_str() {
+                "setting_off" => ReceiptsOff::SettingOff,
+                "not_available" => ReceiptsOff::NotAvailable,
+                "too_large" => ReceiptsOff::TooLarge,
+                _ => return None,
+            },
+        }),
         PluginMessage::Other => None,
     }
+}
+
+/// The members of a `receipts` message: an array of `{user, read_until_ms}`
+/// where `user` is an object id and the time a positive whole number of
+/// milliseconds. Malformed entries are dropped, at most
+/// `RECEIPT_MEMBERS_LIMIT` are kept, and anything but an array is `None`.
+fn receipt_members(members: &serde_json::Value) -> Option<Vec<(String, i64)>> {
+    let items = members.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                let user = typing_sender_id(item.get("user")?.as_str()?)?;
+                let read = item.get("read_until_ms")?.as_i64().filter(|ms| *ms > 0)?;
+                Some((user.to_ascii_lowercase(), read))
+            })
+            .take(RECEIPT_MEMBERS_LIMIT)
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -682,6 +754,68 @@ mod tests {
 
     fn event_of(value: serde_json::Value) -> Option<PluginEvent> {
         event(HostEvent::Message(parsed(value)))
+    }
+
+    #[test]
+    fn receipts_become_events_and_hostile_input_is_dropped() {
+        let chat = "19:a_b@unq.gbl.spaces";
+        let receipts = |members: serde_json::Value| {
+            event_of(json!({"v":1,"type":"receipts","account":"o1.t1",
+                "conversation":chat,"members":members}))
+        };
+        assert_eq!(
+            receipts(json!([
+                {"user":"AB-12","read_until_ms":1000},
+                {"user":"../x","read_until_ms":5},
+                {"user":"cd","read_until_ms":0},
+                {"user":"ef","read_until_ms":"7"},
+                {"user":"0f"},
+                7
+            ])),
+            Some(PluginEvent::Receipts {
+                account: "o1.t1".into(),
+                conversation: chat.into(),
+                members: vec![("ab-12".into(), 1000)],
+            })
+        );
+        assert_eq!(receipts(json!({"user":"ab"})), None);
+        let many: Vec<serde_json::Value> = (0..100)
+            .map(|n| json!({"user": format!("{n:x}"), "read_until_ms": 1}))
+            .collect();
+        assert!(matches!(
+            receipts(json!(many)),
+            Some(PluginEvent::Receipts { members, .. }) if members.len() == RECEIPT_MEMBERS_LIMIT
+        ));
+        let bad_chat = event_of(json!({"v":1,"type":"receipts","account":"o1.t1",
+            "conversation":"48:notes","members":[]}));
+        assert_eq!(bad_chat, None);
+        let off = |reason: &str| {
+            event_of(json!({"v":1,"type":"receipts_off","account":"o1.t1",
+                "conversation":chat,"reason":reason}))
+        };
+        assert_eq!(
+            off("setting_off"),
+            Some(PluginEvent::ReceiptsOff {
+                account: "o1.t1".into(),
+                conversation: chat.into(),
+                reason: ReceiptsOff::SettingOff,
+            })
+        );
+        assert!(matches!(
+            off("too_large"),
+            Some(PluginEvent::ReceiptsOff {
+                reason: ReceiptsOff::TooLarge,
+                ..
+            })
+        ));
+        assert!(matches!(
+            off("not_available"),
+            Some(PluginEvent::ReceiptsOff {
+                reason: ReceiptsOff::NotAvailable,
+                ..
+            })
+        ));
+        assert_eq!(off("nope"), None);
     }
 
     #[test]

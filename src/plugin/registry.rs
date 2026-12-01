@@ -19,6 +19,10 @@ pub const AGENTS: &str = "agents";
 /// One such plugin at a time.
 pub const TYPING_INDICATORS: &str = "typing_indicators";
 
+/// Tells Chaat how far others have read the open chat, and is told which
+/// chat is open. One such plugin at a time.
+pub const READ_RECEIPTS: &str = "read_receipts";
+
 /// The capabilities Chaat knows.
 pub const KNOWN: &[&str] = &[
     CALL_ALERTS,
@@ -26,6 +30,7 @@ pub const KNOWN: &[&str] = &[
     PUSH,
     AGENTS,
     TYPING_INDICATORS,
+    READ_RECEIPTS,
 ];
 
 /// A capability Chaat knows, the typed form of the strings in [`KNOWN`].
@@ -36,16 +41,18 @@ pub enum Capability {
     Push,
     Agents,
     TypingIndicators,
+    ReadReceipts,
 }
 
 impl Capability {
     /// Every capability, in the order Chaat lists them.
-    pub const ALL: [Capability; 5] = [
+    pub const ALL: [Capability; 6] = [
         Capability::CallAlerts,
         Capability::PresenceDisplay,
         Capability::Push,
         Capability::Agents,
         Capability::TypingIndicators,
+        Capability::ReadReceipts,
     ];
 
     /// The name a plugin uses in `ready.capabilities`.
@@ -56,6 +63,7 @@ impl Capability {
             Capability::Push => PUSH,
             Capability::Agents => AGENTS,
             Capability::TypingIndicators => TYPING_INDICATORS,
+            Capability::ReadReceipts => READ_RECEIPTS,
         }
     }
 
@@ -72,6 +80,7 @@ impl Capability {
                 | Capability::Push
                 | Capability::Agents
                 | Capability::TypingIndicators
+                | Capability::ReadReceipts
         )
     }
 }
@@ -85,16 +94,18 @@ pub enum Need {
     Push,
     Messages,
     Typing,
+    Receipts,
 }
 
 impl Need {
     /// Every need, in the order Chaat lists them.
-    pub const ALL: [Need; 5] = [
+    pub const ALL: [Need; 6] = [
         Need::Accounts,
         Need::Presence,
         Need::Push,
         Need::Messages,
         Need::Typing,
+        Need::Receipts,
     ];
 
     /// The name a plugin uses in `ready.needs`.
@@ -105,6 +116,7 @@ impl Need {
             Need::Push => PUSH,
             Need::Messages => "messages",
             Need::Typing => "typing",
+            Need::Receipts => "receipts",
         }
     }
 
@@ -187,6 +199,17 @@ mod tests {
     }
 
     #[test]
+    fn registry_knows_read_receipts() {
+        assert!(KNOWN.contains(&"read_receipts"));
+        assert!(is_exclusive(READ_RECEIPTS));
+        assert_eq!(
+            offered(&strings(&["read_receipts", "x"])),
+            [Capability::ReadReceipts]
+        );
+        assert_eq!(needs(&strings(&["receipts"])), [Need::Receipts]);
+    }
+
+    #[test]
     fn registry_knows_typing() {
         assert!(KNOWN.contains(&"typing_indicators"));
         assert!(is_exclusive(TYPING_INDICATORS));
@@ -215,7 +238,9 @@ mod tests {
         let names: Vec<&str> = Need::ALL.iter().map(|n| n.as_str()).collect();
         assert_eq!(
             names,
-            ["accounts", "presence", "push", "messages", "typing"]
+            [
+                "accounts", "presence", "push", "messages", "typing", "receipts"
+            ]
         );
     }
 
@@ -239,6 +264,7 @@ mod tests {
                     | Capability::Push
                     | Capability::Agents
                     | Capability::TypingIndicators
+                    | Capability::ReadReceipts
             );
             assert_eq!(capability.is_exclusive(), expected);
             assert_eq!(is_exclusive(capability.as_str()), expected);

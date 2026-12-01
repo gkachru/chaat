@@ -306,6 +306,16 @@ fn status_section(
             "Another plugin provides typing indicators, so this one's are ignored.",
         );
     }
+    let offers_receipts = state.is_some_and(|s| s.offers.contains(&Capability::ReadReceipts));
+    let receipts_owner = app.owner_of(Capability::ReadReceipts);
+    if offers_receipts && entry.enabled && receipts_owner.as_deref().is_some_and(|o| o != entry.id)
+    {
+        note(
+            ui,
+            &palette,
+            "Another plugin provides read receipts, so this one's are ignored.",
+        );
+    }
     for capability in app.plugin_provides(&entry.id) {
         let (line, link) = match capability {
             Capability::Push => (
@@ -317,6 +327,7 @@ fn status_section(
                 Some(("Open Calls \u{203A}", SettingsPage::Calls)),
             ),
             Capability::TypingIndicators => ("Typing indicators come from this plugin.", None),
+            Capability::ReadReceipts => ("Read receipts come from this plugin.", None),
             // Provided elsewhere, not by `plugin_provides`.
             Capability::PresenceDisplay | Capability::Agents => continue,
         };
@@ -460,12 +471,33 @@ fn link_host(url: &str) -> Option<String> {
 
 /// What the plugin listens for on an account, from the services it names.
 /// An empty list still reads as calls, the plugin's older behavior.
-fn listening_words(services: &[String]) -> &'static str {
+fn listening_words(services: &[String]) -> String {
     let has = |name: &str| services.iter().any(|s| s == name);
-    match (has("calls"), has("typing")) {
-        (true, true) => "Listening for calls and typing",
-        (false, true) => "Listening for typing",
-        _ => "Listening for calls",
+    let mut parts: Vec<&str> = [
+        ("calls", "calls"),
+        ("typing", "typing"),
+        ("receipts", "read receipts"),
+    ]
+    .into_iter()
+    .filter(|(service, _)| has(service))
+    .map(|(_, words)| words)
+    .collect();
+    if parts.is_empty() {
+        parts.push("calls");
+    }
+    let list = match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => parts.join(""),
+    };
+    format!("Listening for {list}")
+}
+
+/// Why a chat service is not live on an account, for the account row.
+fn unavailable_words(service: &str, reason: &str) -> String {
+    match (service, reason) {
+        ("receipts", "teams-setting") => "read receipts are off in your Teams settings".to_owned(),
+        ("receipts", reason) => format!("read receipts unavailable ({reason})"),
+        (service, reason) => format!("{service} unavailable ({reason})"),
     }
 }
 
@@ -497,14 +529,14 @@ fn account_rows(
             (
                 match live {
                     Some(services) => listening_words(services),
-                    None => "Listening for calls",
+                    None => "Listening for calls".to_owned(),
                 },
                 palette.success,
             )
         } else if waiting {
-            ("Waiting for sign-in", palette.warning)
+            ("Waiting for sign-in".to_owned(), palette.warning)
         } else {
-            ("Connecting\u{2026}", palette.dim)
+            ("Connecting\u{2026}".to_owned(), palette.dim)
         };
         // Narrow: the status goes under the name.
         let content = |ui: &mut egui::Ui| {
@@ -522,18 +554,20 @@ fn account_rows(
                         .font(theme::regular(12.0))
                         .color(color),
                 );
-                if listening
-                    && let Some((_, reason)) = detail.and_then(|d| {
-                        d.unavailable
-                            .iter()
-                            .find(|(service, _)| service == "typing")
-                    })
-                {
-                    ui.label(
-                        egui::RichText::new(format!(" \u{00B7} typing unavailable ({reason})"))
+                if listening {
+                    for (service, reason) in detail.iter().flat_map(|d| &d.unavailable) {
+                        if service == "calls" {
+                            continue;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                " \u{00B7} {}",
+                                unavailable_words(service, reason)
+                            ))
                             .font(theme::regular(12.0))
                             .color(palette.warning),
-                    );
+                        );
+                    }
                 }
                 if waiting && widgets::secondary_button(ui, &palette, "New code").clicked() {
                     actions.push(Action::Plugin(PluginAction::SignIn {

@@ -43,6 +43,7 @@ use notify::NoticeItem;
 mod pins;
 mod plugins;
 mod push;
+mod receipts;
 mod setup;
 mod setup_events;
 mod setup_export;
@@ -379,6 +380,10 @@ pub struct Account {
     /// Who is typing in this account's chats, from the typing plugin.
     pub typing: crate::typing::TypingState,
 
+    /// How far others have read this account's chats, from the read
+    /// receipts plugin. In memory only.
+    pub receipts: crate::receipts::ReceiptsState,
+
     pub open: Option<ConversationId>,
     /// People being added to group chats, shown as "Adding…": (chat id, user id).
     pub adding: BTreeSet<(String, String)>,
@@ -461,6 +466,7 @@ impl Account {
             media: HashMap::new(),
             loading: HashSet::new(),
             typing: crate::typing::TypingState::default(),
+            receipts: crate::receipts::ReceiptsState::default(),
             open: None,
             adding: BTreeSet::new(),
             leaving: HashMap::new(),
@@ -735,6 +741,8 @@ pub struct App {
     plugins_started: std::collections::BTreeMap<String, std::path::PathBuf>,
     /// The person's own typing, for the typing plugin (see `app::typing`).
     typing_out: typing::OutgoingSession,
+    /// What the read receipts plugin was last told is open (see `app::receipts`).
+    open_chat_sent: receipts::OpenChatSent,
     /// The generation each plugin was last started (or stopped) with, and the
     /// last one handed out. Events carry the generation of the start that
     /// produced them; a stopped plugin's entry names a generation no host has.
@@ -926,6 +934,7 @@ impl App {
             plugins: Default::default(),
             plugins_started: Default::default(),
             typing_out: Default::default(),
+            open_chat_sent: None,
             plugin_generations: Default::default(),
             push_plugin: Default::default(),
             plugin_generation: 0,
@@ -1519,6 +1528,7 @@ impl App {
         }
         self.sync_drafts();
         self.sync_typing();
+        self.sync_open_chat();
         self.send_due_find_search(Instant::now(), ctx);
     }
 

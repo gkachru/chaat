@@ -101,6 +101,13 @@ pub enum HostMessage {
         conversation: String,
         state: String,
     },
+    /// The chat open for an account (`null` when none is): a 1:1 or group
+    /// chat id and nothing else, sent when it changes. Only sent to a plugin
+    /// that needs `receipts`.
+    OpenChat {
+        account: String,
+        conversation: Option<String>,
+    },
     Shutdown,
 }
 
@@ -248,6 +255,21 @@ pub enum PluginMessage {
         conversation: String,
         sender: String,
         state: String,
+    },
+    /// How far members of a chat have read; `members` is raw, see
+    /// `PluginEvent::Receipts`.
+    Receipts {
+        account: String,
+        conversation: String,
+        #[serde(default)]
+        members: serde_json::Value,
+    },
+    /// The chat shows no read receipts; `reason` is raw, see
+    /// `PluginEvent::ReceiptsOff`.
+    ReceiptsOff {
+        account: String,
+        conversation: String,
+        reason: String,
     },
     #[serde(other)]
     Other,
@@ -751,9 +773,11 @@ fn lenient_strings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>
 }
 
 /// The services a `listening` message may name.
-pub const LISTENING_SERVICES: [&str; 2] = ["calls", "typing"];
+pub const LISTENING_SERVICES: [&str; 3] = ["calls", "typing", "receipts"];
 /// The reasons a service may be unavailable.
-pub const UNAVAILABLE_REASONS: [&str; 4] = ["network", "sign-in", "host", "registrar"];
+/// (`teams-setting`: the person's own Teams read receipts are off.)
+pub const UNAVAILABLE_REASONS: [&str; 5] =
+    ["network", "sign-in", "host", "registrar", "teams-setting"];
 
 /// The known services of an array; `None` for anything that is not an array.
 fn lenient_services<'de, D: serde::Deserializer<'de>>(
@@ -1274,16 +1298,69 @@ mod tests {
         };
         assert_eq!(
             offered(&capabilities),
-            [Capability::CallAlerts, Capability::TypingIndicators]
+            [
+                Capability::CallAlerts,
+                Capability::TypingIndicators,
+                Capability::ReadReceipts
+            ]
         );
-        assert_eq!(needs(&raw_needs), [Need::Accounts, Need::Typing]);
+        assert_eq!(
+            needs(&raw_needs),
+            [Need::Accounts, Need::Typing, Need::Receipts]
+        );
         let cleaned = clean_options(options);
         let ids: Vec<&str> = cleaned.iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(ids, ["show_typing", "send_typing"]);
-        assert!(
-            cleaned
-                .iter()
-                .all(|o| o.section.as_deref() == Some("Typing indicators"))
+        assert_eq!(ids, ["show_typing", "send_typing", "show_receipts"]);
+        let sections: Vec<Option<&str>> = cleaned.iter().map(|o| o.section.as_deref()).collect();
+        assert_eq!(
+            sections,
+            [
+                Some("Typing indicators"),
+                Some("Typing indicators"),
+                Some("Read receipts")
+            ]
+        );
+    }
+
+    #[test]
+    fn receipts_fixtures_parse_and_serialize() {
+        assert_eq!(
+            PluginMessage::parse(&fixture("receipts")),
+            Some(PluginMessage::Receipts {
+                account: "o1.t1".into(),
+                conversation: "19:a_b@unq.gbl.spaces".into(),
+                members: serde_json::json!([{"user": "o2", "read_until_ms": 1_796_112_000_000_i64}]),
+            })
+        );
+        assert_eq!(
+            PluginMessage::parse(&fixture("receipts_off")),
+            Some(PluginMessage::ReceiptsOff {
+                account: "o1.t1".into(),
+                conversation: "19:group@thread.v2".into(),
+                reason: "too_large".into(),
+            })
+        );
+        assert_eq!(
+            PluginMessage::parse(&fixture("listening_receipts")),
+            Some(PluginMessage::Listening {
+                account: "o1.t1".into(),
+                username: Some("ada@contoso.com".into()),
+                services: Some(vec!["calls".into(), "typing".into()]),
+                unavailable: vec![("receipts".into(), "teams-setting".into())],
+            })
+        );
+        let open = HostMessage::OpenChat {
+            account: "o1.t1".into(),
+            conversation: Some("19:a_b@unq.gbl.spaces".into()),
+        };
+        assert_eq!(value(&open.to_line()), value(&fixture("open_chat")));
+        let none = HostMessage::OpenChat {
+            account: "o1.t1".into(),
+            conversation: None,
+        };
+        assert_eq!(
+            value(&none.to_line()),
+            serde_json::json!({"v": 1, "type": "open_chat", "account": "o1.t1", "conversation": null})
         );
     }
 

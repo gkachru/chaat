@@ -9118,6 +9118,129 @@ fn no_row_is_reserved_without_a_typing_plugin() {
     assert!((history_bottom(&h) - plain).abs() < 0.5);
 }
 
+/// The person's own messages in the open conversation, oldest first.
+fn own_messages(h: &Harness) -> Vec<chaat::model::Message> {
+    let Some(open) = h.app.open.clone() else {
+        return Vec::new();
+    };
+    h.app
+        .conversation(&open)
+        .map(|c| {
+            c.messages
+                .iter()
+                .filter(|m| m.is_from("u-me") && !m.system)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The read ticks drawn beside the person's own messages in the open chat.
+fn read_ticks(h: &Harness) -> Vec<(String, egui::Rect)> {
+    own_messages(h)
+        .into_iter()
+        .filter_map(|m| {
+            let response = h
+                .ctx
+                .read_response(egui::Id::new(("chaat-read-tick", &m.id)))?;
+            Some((m.id.clone(), response.rect))
+        })
+        .collect()
+}
+
+/// The lowest tick inside the window, where the history shows.
+fn visible_tick(h: &Harness, ticks: &[(String, egui::Rect)]) -> Option<(String, egui::Rect)> {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, h.size);
+    ticks
+        .iter()
+        .filter(|(_, rect)| screen.contains_rect(*rect))
+        .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .cloned()
+}
+
+/// Hovers `at` long enough for a tooltip, and returns what was painted.
+fn hover_texts(h: &mut Harness, at: egui::Pos2) -> Vec<String> {
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    h.frames(60);
+    painted_texts(h)
+}
+
+#[test]
+fn own_messages_show_read_ticks_only_with_a_receipts_plugin() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        for width in [900.0, 1440.0] {
+            let mut h = Harness::new();
+            h.size.x = width;
+            h.app.settings.theme = theme.clone();
+            h.act(Action::OpenConversation(ConversationId::Chat(
+                ADA_CHAT.into(),
+            )));
+            h.frames(40);
+            // Read times without a plugin that says receipts are live: no ticks.
+            chaat::demo::populate_receipts(&mut h.app, ADA_CHAT, &[("u-ada", i64::MAX)]);
+            h.frames(3);
+            assert!(read_ticks(&h).is_empty(), "no plugin, no ticks");
+
+            chaat::demo::populate_receipts_plugin(&mut h.app);
+            h.frames(3);
+            let ticks = read_ticks(&h);
+            assert!(
+                !ticks.is_empty(),
+                "ticks by own messages at {width} in {theme:?}"
+            );
+            let (_, rect) = visible_tick(&h, &ticks).expect("a tick in view");
+            assert!(
+                hover_texts(&mut h, rect.center())
+                    .iter()
+                    .any(|t| t == "Seen"),
+                "a 1:1 message the other person read says Seen"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_tick_names_who_has_read_and_unread_says_sent() {
+    let mut h = Harness::new();
+    h.act(Action::OpenConversation(ConversationId::Chat(
+        LAUNCH_CHAT.into(),
+    )));
+    h.frames(40);
+    chaat::demo::populate_receipts_plugin(&mut h.app);
+    let last = own_messages(&h)
+        .iter()
+        .map(|m| m.created)
+        .max()
+        .expect("own messages in the launch chat");
+    chaat::demo::populate_receipts(
+        &mut h.app,
+        LAUNCH_CHAT,
+        &[("u-ada", last), ("u-grace", last - 1)],
+    );
+    h.frames(3);
+    let newest = own_messages(&h)
+        .into_iter()
+        .find(|m| m.created == last)
+        .unwrap()
+        .id;
+    let ticks = read_ticks(&h);
+    let (_, rect) = ticks
+        .into_iter()
+        .find(|(id, _)| *id == newest)
+        .expect("the newest own message has a tick");
+    let texts = hover_texts(&mut h, rect.center());
+    assert!(
+        texts.iter().any(|t| t == "Seen by Ada Lovelace"),
+        "{texts:?}"
+    );
+    // Nobody has read that far: one check, "Sent".
+    h.app.receipts.clear();
+    chaat::demo::populate_receipts(&mut h.app, LAUNCH_CHAT, &[("u-ada", 1)]);
+    h.frames(3);
+    let texts = hover_texts(&mut h, rect.center());
+    assert!(texts.iter().any(|t| t == "Sent"), "{texts:?}");
+}
+
 fn set_demo_alerts_services(
     h: &mut Harness,
     services: Option<&[&str]>,
@@ -9154,6 +9277,11 @@ fn account_rows_say_what_the_plugin_listens_for() {
                 ),
                 (Some(&["typing"][..]), &[][..], "Listening for typing"),
                 (
+                    Some(&["calls", "typing", "receipts"][..]),
+                    &[][..],
+                    "Listening for calls, typing and read receipts",
+                ),
+                (
                     Some(&["calls"][..]),
                     &[("typing", "network")][..],
                     "Listening for calls",
@@ -9172,6 +9300,13 @@ fn account_rows_say_what_the_plugin_listens_for() {
                     .any(|t| t == " \u{00B7} typing unavailable (network)");
                 assert_eq!(unavailable_shown, !unavailable.is_empty());
             }
+            set_demo_alerts_services(&mut h, Some(&["calls"]), &[("receipts", "teams-setting")]);
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, " \u{00B7} read receipts are off in your Teams settings").len(),
+                1,
+                "at {width} in {theme:?}"
+            );
         }
     }
 }

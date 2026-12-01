@@ -182,7 +182,7 @@ impl App {
 
     /// The need a message to a plugin depends on. Accounts need `accounts`,
     /// presence `presence`, a non-empty channel list `push` and an agent event
-    /// `messages`, the person typing `typing`. Everything else carries nothing the person has to allow
+    /// `messages`, the person typing `typing`, the open chat `receipts`. Everything else carries nothing the person has to allow
     /// (an empty channel list tells the plugin to accept nothing, a result
     /// answers the plugin's own request) and is never held back.
     fn message_need(message: &HostMessage) -> Option<Need> {
@@ -192,13 +192,14 @@ impl App {
             HostMessage::PushChannels { channels } if !channels.is_empty() => Some(Need::Push),
             HostMessage::AgentEvent { .. } => Some(Need::Messages),
             HostMessage::MyTyping { .. } => Some(Need::Typing),
+            HostMessage::OpenChat { .. } => Some(Need::Receipts),
             _ => None,
         }
     }
 
     /// Whether the gate in [`App::send_to_plugin`] lets `message` through to
     /// plugin `id`.
-    fn plugin_may_receive(&self, id: &str, message: &HostMessage) -> bool {
+    pub(super) fn plugin_may_receive(&self, id: &str, message: &HostMessage) -> bool {
         let Some(need) = Self::message_need(message) else {
             return true;
         };
@@ -712,6 +713,7 @@ impl App {
                 if !running {
                     state.stopped();
                     self.clear_typing();
+                    self.clear_receipts();
                     self.push_plugin_stopped(&id);
                 }
                 self.prune_agent_proposals();
@@ -802,6 +804,16 @@ impl App {
                 sender,
                 start,
             } => self.on_plugin_typing(&id, &account, &conversation, &sender, start),
+            PluginEvent::Receipts {
+                account,
+                conversation,
+                members,
+            } => self.on_plugin_receipts(&id, &account, &conversation, &members),
+            PluginEvent::ReceiptsOff {
+                account,
+                conversation,
+                reason,
+            } => self.on_plugin_receipts_off(&id, &account, &conversation, reason),
             PluginEvent::IncomingCall(alert) => {
                 if self.call_alerts_owner().as_deref() == Some(id.as_str())
                     && self.plugin_account_counts(alert.account.as_deref())
@@ -1475,6 +1487,7 @@ fn need_short_words(need: &str) -> &'static str {
         registry::PUSH => "your update notifications",
         "messages" => "messages",
         "typing" => "your typing",
+        "receipts" => "which chat you have open",
         _ => "something new",
     }
 }
@@ -1497,6 +1510,9 @@ impl App {
         }
         if self.owner_of(Capability::TypingIndicators).as_deref() == Some(id) {
             provides.push(Capability::TypingIndicators);
+        }
+        if self.owner_of(Capability::ReadReceipts).as_deref() == Some(id) {
+            provides.push(Capability::ReadReceipts);
         }
         provides
     }
@@ -1559,6 +1575,15 @@ impl App {
                 }
                 (Capability::TypingIndicators, None) => {
                     "Chaat stops showing typing indicators from this plugin.".to_owned()
+                }
+                (Capability::ReadReceipts, Some(other)) => {
+                    format!(
+                        "{} provides read receipts instead.",
+                        self.quoted_plugin_name(&other)
+                    )
+                }
+                (Capability::ReadReceipts, None) => {
+                    "Chaat stops showing read receipts from this plugin.".to_owned()
                 }
                 (_, Some(other)) => {
                     format!(
