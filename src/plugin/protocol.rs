@@ -1329,7 +1329,7 @@ mod tests {
             Some(PluginMessage::Receipts {
                 account: "o1.t1".into(),
                 conversation: "19:a_b@unq.gbl.spaces".into(),
-                members: serde_json::json!([{"user": "o2", "read_until_ms": 1_796_112_000_000_i64}]),
+                members: serde_json::json!([{"user": "a2", "read_until_ms": 1_796_112_000_000_i64}]),
             })
         );
         assert_eq!(

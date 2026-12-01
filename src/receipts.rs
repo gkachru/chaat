@@ -86,23 +86,36 @@ impl ReceiptsState {
     /// chat has no receipts (unknown or off).
     pub fn members(&self, chat: &str) -> Option<&BTreeMap<String, Millis>> {
         match self.chats.get(chat)? {
-            ChatReceipts::Members(members) if !members.is_empty() => Some(members),
-            _ => None,
+            ChatReceipts::Members(members) => Some(members),
+            ChatReceipts::Off => None,
         }
     }
 
     /// Who has seen a message created at `created` in `chat`; `None` when the
-    /// chat has no receipts.
-    pub fn seen(&self, chat: &str, created: Millis) -> Option<Seen> {
+    /// chat has no receipts. `others` is everyone else in the chat (lowercase
+    /// object ids): a member the plugin never reported (one with no read
+    /// point yet) has not read it. With `others` empty (members unknown),
+    /// the reported members stand in.
+    pub fn seen(&self, chat: &str, created: Millis, others: &[String]) -> Option<Seen> {
         let members = self.members(chat)?;
-        let readers: Vec<String> = members
+        let reported: Vec<String>;
+        let others = if others.is_empty() {
+            reported = members.keys().cloned().collect();
+            if reported.is_empty() {
+                return None;
+            }
+            &reported[..]
+        } else {
+            others
+        };
+        let readers: Vec<String> = others
             .iter()
-            .filter(|(_, read)| **read >= created)
-            .map(|(user, _)| user.clone())
+            .filter(|user| members.get(*user).is_some_and(|read| *read >= created))
+            .cloned()
             .collect();
         Some(if readers.is_empty() {
             Seen::Sent
-        } else if readers.len() == members.len() {
+        } else if readers.len() == others.len() {
             Seen::Everyone
         } else {
             Seen::By(readers)
@@ -126,12 +139,27 @@ mod tests {
     #[test]
     fn seen_compares_read_times_with_the_message_time() {
         let mut state = ReceiptsState::default();
-        assert_eq!(state.seen("c", 10), None);
+        assert_eq!(state.seen("c", 10, &[]), None);
         state.merge("c", &pairs(&[("a", 100), ("b", 50)]));
-        assert_eq!(state.seen("c", 40), Some(Seen::Everyone));
-        assert_eq!(state.seen("c", 50), Some(Seen::Everyone));
-        assert_eq!(state.seen("c", 60), Some(Seen::By(vec!["a".into()])));
-        assert_eq!(state.seen("c", 101), Some(Seen::Sent));
+        assert_eq!(state.seen("c", 40, &[]), Some(Seen::Everyone));
+        assert_eq!(state.seen("c", 50, &[]), Some(Seen::Everyone));
+        assert_eq!(state.seen("c", 60, &[]), Some(Seen::By(vec!["a".into()])));
+        assert_eq!(state.seen("c", 101, &[]), Some(Seen::Sent));
+    }
+
+    #[test]
+    fn a_member_without_a_read_point_has_not_read() {
+        let mut state = ReceiptsState::default();
+        state.merge("c", &pairs(&[("a", 100), ("b", 100)]));
+        let everyone: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(
+            state.seen("c", 50, &everyone),
+            Some(Seen::By(vec!["a".into(), "b".into()]))
+        );
+        // A 1:1 where the other person has no read point yet: Sent.
+        state.merge("d", &[]);
+        assert_eq!(state.seen("d", 1, &["x".to_owned()]), Some(Seen::Sent));
+        assert_eq!(state.seen("d", 1, &[]), None, "nobody known at all");
     }
 
     #[test]
@@ -150,12 +178,9 @@ mod tests {
         let mut state = ReceiptsState::default();
         state.merge("c", &pairs(&[("a", 100)]));
         state.turn_off("c");
-        assert_eq!(state.seen("c", 1), None);
+        assert_eq!(state.seen("c", 1, &[]), None);
         state.merge("c", &pairs(&[("a", 100)]));
-        assert_eq!(state.seen("c", 1), Some(Seen::Everyone));
-        // An empty list says nothing about anyone.
-        state.merge("d", &[]);
-        assert_eq!(state.seen("d", 1), None);
+        assert_eq!(state.seen("c", 1, &[]), Some(Seen::Everyone));
     }
 
     #[test]

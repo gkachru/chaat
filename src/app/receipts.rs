@@ -57,12 +57,18 @@ impl App {
         if !self.receipts_live() {
             return None;
         }
-        let one_on_one = self
-            .chats
+        let chat = self.chats.iter().find(|chat| chat.id == chat_id)?;
+        let one_on_one = chat.kind == ChatKind::OneOnOne;
+        let me = self.me().to_ascii_lowercase();
+        let mut others: Vec<String> = chat
+            .members
             .iter()
-            .find(|chat| chat.id == chat_id)
-            .is_some_and(|chat| chat.kind == ChatKind::OneOnOne);
-        let seen = self.receipts.seen(chat_id, created)?;
+            .map(|member| member.user_id.to_ascii_lowercase())
+            .filter(|user| !user.is_empty() && *user != me)
+            .collect();
+        others.sort();
+        others.dedup();
+        let seen = self.receipts.seen(chat_id, created, &others)?;
         Some(match seen {
             Seen::Sent => ReadState {
                 everyone: false,
@@ -367,6 +373,18 @@ mod tests {
         assert_eq!(label(&app, 40).as_deref(), Some("Seen by everyone"));
         assert_eq!(label(&app, 60).as_deref(), Some("Seen by Ada Lovelace"));
         assert_eq!(label(&app, 200).as_deref(), Some("Sent"));
+        // Cy joined and has no read point: not everyone has read.
+        app.chats[1].members.push(member("u-cy", "Cy"));
+        assert_eq!(
+            label(&app, 40).as_deref(),
+            Some("Seen by Ada Lovelace, Bea")
+        );
+        // A 1:1 the other person has not read at all yet still says Sent.
+        app.on_plugin_receipts("p", ACCOUNT, CHAT, &[]);
+        assert_eq!(
+            app.read_state(CHAT, 1).map(|s| s.label).as_deref(),
+            Some("Sent")
+        );
         app.on_plugin_receipts("p", ACCOUNT, CHAT, &[("u-ada".into(), 100)]);
         let one = app.read_state(CHAT, 100).unwrap();
         assert!(one.everyone && one.seen);
@@ -385,9 +403,12 @@ mod tests {
         app.on_plugin_receipts("p", ACCOUNT, MEETING, &ada);
         assert_eq!(app.read_state(CHAT, 1), None);
         assert_eq!(app.read_state(MEETING, 1), None);
-        // Only the person's own read time: nothing to show.
+        // Only the person's own read time: the other person has not read.
         app.on_plugin_receipts("p", ACCOUNT, CHAT, &[("u-me".into(), 100)]);
-        assert_eq!(app.read_state(CHAT, 1), None);
+        assert_eq!(
+            app.read_state(CHAT, 1).map(|s| s.label).as_deref(),
+            Some("Sent")
+        );
     }
 
     #[test]

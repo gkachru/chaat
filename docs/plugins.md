@@ -547,7 +547,7 @@ Fixtures:
 
 ```
 chaat  -> {"v":1,"type":"open_chat","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces"}
-plugin -> {"v":1,"type":"receipts","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces","members":[{"user":"o2","read_until_ms":1796112000000}]}
+plugin -> {"v":1,"type":"receipts","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces","members":[{"user":"a2","read_until_ms":1796112000000}]}
 plugin -> {"v":1,"type":"receipts_off","account":"o1.t1","conversation":"19:group@thread.v2","reason":"too_large"}
 ```
 
@@ -560,7 +560,8 @@ Rules:
 - A message of yours counts as seen by a member whose read time is at or
   after the message's time. Chaat shows one check (Sent), two checks (seen by
   someone, named on hover in a group) or two checks in the accent colour
-  (seen by everyone it knows of). Only your sent messages get one, not ones
+  (seen by everyone in the chat). A member of the chat the plugin did not
+  report, such as one with no read point yet, has not read it. Only your sent messages get one, not ones
   sending or failed.
 - Ticks show only while the plugin lists `receipts` in `listening.services`
   for the account. A plugin reports `receipts` unavailable with the reason

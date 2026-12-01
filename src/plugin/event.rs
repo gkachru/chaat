@@ -757,6 +757,24 @@ mod tests {
     }
 
     #[test]
+    fn the_receipts_fixtures_become_events() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/plugin-protocol/receipts.json"),
+        )
+        .unwrap();
+        let message = PluginMessage::parse(&text).unwrap();
+        assert_eq!(
+            message_event(message),
+            Some(PluginEvent::Receipts {
+                account: "o1.t1".into(),
+                conversation: "19:a_b@unq.gbl.spaces".into(),
+                members: vec![("a2".into(), 1_796_112_000_000)],
+            })
+        );
+    }
+
+    #[test]
     fn receipts_become_events_and_hostile_input_is_dropped() {
         let chat = "19:a_b@unq.gbl.spaces";
         let receipts = |members: serde_json::Value| {
