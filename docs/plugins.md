@@ -238,6 +238,7 @@ presence.
 | `presence` | Your busiest presence across accounts: availability and activity |
 | `push` | One random channel name per account for each run, no account IDs. The plugin sends back notification bodies Graph posted to it |
 | `typing` | For the `typing_indicators` plugin only: `my_typing` signals when you type in a chat (account ID, chat ID, start or stop; never text). Consent text: "your typing" |
+| `receipts` | For the `read_receipts` plugin only: `open_chat` when the open chat changes (account ID and the 1:1 or group chat ID, or none; nothing else). Consent text: "which chat you have open" |
 | `messages` | For the `agents` plugin only: answers to its read requests and message events, limited to the chats and channels you allowed per account (Settings › Plugins, "What agents can see"). Consent text: "the text of messages in the chats and channels you allow" |
 
 The first start sends an empty account list. Whatever the need, Chaat never
@@ -530,6 +531,44 @@ Rules:
   account's row, and says on the plugin's page whether typing indicators come
   from this plugin or from another one. Settings › General names the plugin
   that provides them, with a link to its page, while one does.
+
+## Read receipts
+
+Microsoft Graph has no read state for other people, so a plugin that offers
+`read_receipts` supplies it. Three messages:
+
+| Direction | Message | Fields and rules |
+|---|---|---|
+| Chaat to plugin | `open_chat` | `account` and `conversation`: the open 1:1 or group chat's ID, or `null` when none is (a meeting chat, a channel or nothing open). Sent only with the `receipts` need approved, when it changes, and again after the plugin restarts or the need is approved. Switching accounts sends `null` for the previous one |
+| Plugin to Chaat | `receipts` | `account`, `conversation` (a 1:1 or group chat Chaat already has) and `members`: `[{user, read_until_ms}]`, each member's user ID (1 to 64 hex characters and dashes) and the Unix time in milliseconds up to which they have read. At most 32 members are kept; malformed entries are dropped |
+| Plugin to Chaat | `receipts_off` | `account`, `conversation` and `reason`: `setting_off` (your own Teams read receipts are off), `not_available` or `too_large`. Chaat forgets the chat's read times |
+
+Fixtures:
+
+```
+chaat  -> {"v":1,"type":"open_chat","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces"}
+plugin -> {"v":1,"type":"receipts","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces","members":[{"user":"o2","read_until_ms":1796112000000}]}
+plugin -> {"v":1,"type":"receipts_off","account":"o1.t1","conversation":"19:group@thread.v2","reason":"too_large"}
+```
+
+Rules:
+
+- Read times only move forward: Chaat keeps the latest per member, so a
+  plugin may send all members when a chat opens and one at a time later.
+  Reports about you, unknown accounts and chats, meeting chats, and from any
+  plugin but the one running provider are ignored.
+- A message of yours counts as seen by a member whose read time is at or
+  after the message's time. Chaat shows one check (Sent), two checks (seen by
+  someone, named on hover in a group) or two checks in the accent colour
+  (seen by everyone it knows of). Only your sent messages get one, not ones
+  sending or failed.
+- Ticks show only while the plugin lists `receipts` in `listening.services`
+  for the account. A plugin reports `receipts` unavailable with the reason
+  `teams-setting` while the person's own Teams read receipts are off, and
+  leaves it out while its own option is off; Settings › Plugins shows both
+  on the account's row.
+- Read times are kept in memory for at most 64 chats per account, never
+  written to disk or logged, and forgotten when the plugin stops.
 
 ## Push plugins
 

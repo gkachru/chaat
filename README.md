@@ -63,6 +63,8 @@ Chaat stays in control of what a plugin gets:
 - Message text goes only to an agent plugin you approved, and only for the
   chats and channels on that account's allow list, which is empty by default.
 - A typing plugin you approved learns which chat you type in, never what.
+- A read receipts plugin you approved learns which chat you have open, never
+  what is in it.
 - Chaat records the SHA-256 hash of each plugin file and won't run a changed
   file until you approve it again.
 - Everything a plugin sends is treated as untrusted. Nothing happens until
@@ -99,7 +101,8 @@ Chaat stays in control of what a plugin gets:
 | Pinned chats | ✅ On this device, in each account and in Unified Chats; Teams has no API to sync them |
 | Out of office (automatic replies) | ✅ In Settings and an account's menu, for accounts with an Exchange Online mailbox |
 | Typing indicators | ⚠️ Through an optional plugin, since Graph has no typing API; chats only. Tested headless and with fake plugins, not live ([how](docs/plugins.md#typing-indicators)) |
-| Plugins: push, AI agents, presence display, call alerts, typing indicators | ✅ Plugin host and protocol implemented. ⚠️ Each capability needs a separately installed plugin. Push: [chaat-push-relay](https://github.com/gkachru/chaat-push-relay); the others are not public yet ([above](#plugins)) |
+| Read receipts | ⚠️ Through an optional plugin, since Graph has no read state for other people; 1:1 and group chats of up to 20 people. Tested headless and with fake plugins, not live ([how](docs/plugins.md#read-receipts)) |
+| Plugins: push, AI agents, presence display, call alerts, typing indicators, read receipts | ✅ Plugin host and protocol implemented. ⚠️ Each capability needs a separately installed plugin. Push: [chaat-push-relay](https://github.com/gkachru/chaat-push-relay); the others are not public yet ([above](#plugins)) |
 | Audio and video inside Chaat's own window, answering calls | ❌ No free official way: Microsoft's licence covers call media only in its own clients ([why](docs/calling.md)) |
 
 The full matrix, including what was verified and how, is in

@@ -46,7 +46,14 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   text, drafts or anything else from the composer; at most one start every
   20 seconds per chat, plus a stop. Typing events from the plugin are
   untrusted and only show as a short-lived "is typing" hint for chats Chaat
-  already has. Beyond that, Chaat
+  already has. The `receipts` need is as narrow: only for the first enabled,
+  running plugin that offers `read_receipts`, and only once the person
+  approved the need, may Chaat send it `open_chat`: the account ID and the
+  ID of the open 1:1 or group chat (or none), when that changes. Never text,
+  names, members or anything else. Read times from the plugin are untrusted,
+  kept in memory only, never logged, and only show as ticks by the person's
+  own messages in chats Chaat already has, while the plugin lists `receipts`
+  for the account. Beyond that, Chaat
   sends a plugin only the values of that plugin's own options, with secret
   ones read from the credential store by the backend worker, never from
   settings files, and never logged. A plugin file that changed since the
