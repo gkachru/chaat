@@ -108,6 +108,13 @@ pub(super) fn message_row(
         palette.bubble()
     };
     let (bubble_max, text_width) = bubble_widths(width);
+    // In a chat that shows read receipts, the person's messages leave room
+    // on their right for the tick, all of them, so the column stays even.
+    let inset = if mine && shows_ticks(app, conversation) {
+        TICK_GAP + TICK
+    } else {
+        0.0
+    };
     let start = ui.cursor().min;
     let behind = ui.painter().add(egui::Shape::Noop);
     let mut bubble = egui::Rect::NOTHING;
@@ -118,12 +125,14 @@ pub(super) fn message_row(
         if mine {
             if !grouped {
                 let (line, _) = ui.allocate_exact_size(vec2(width, HEADER), Sense::hover());
+                let line = line.with_max_x(line.right() - inset);
                 header_line(ui, palette, message, line, true);
             }
             bubble = right_aligned(
                 ui,
                 egui::Id::new(("chaat-bubble", &message.id)),
                 bubble_max,
+                inset,
                 |ui| {
                     bubble_frame(
                         ui,
@@ -143,6 +152,7 @@ pub(super) fn message_row(
                     ui,
                     egui::Id::new(("chaat-reactions", &message.id)),
                     bubble_max,
+                    inset,
                     |ui| reactions(ui, app, conversation, message, me, actions),
                 );
             }
@@ -152,6 +162,7 @@ pub(super) fn message_row(
                     ui,
                     egui::Id::new(("chaat-agent-pills", &message.id)),
                     bubble_max,
+                    inset,
                     |ui| crate::ui::agents::reaction_pills(ui, app, &pills, actions),
                 );
             }
@@ -213,13 +224,14 @@ pub(super) fn message_row(
         start,
         egui::pos2(start.x + width, response.response.rect.bottom()),
     );
-    let ticked = mine && read_tick(ui, app, conversation, message, bubble);
+    if inset > 0.0 {
+        read_tick(ui, app, conversation, message, bubble);
+    }
     // A grouped message shows its time beside the bubble on hover.
     if grouped && ui.rect_contains_pointer(rect) {
-        let tick_room = if ticked { TICK + TICK_GAP } else { 0.0 };
         let (at, align) = if mine {
             (
-                egui::pos2(bubble.left() - 8.0 - tick_room, bubble.center().y),
+                egui::pos2(bubble.left() - 8.0, bubble.center().y),
                 egui::Align2::RIGHT_CENTER,
             )
         } else {
@@ -255,25 +267,31 @@ const TICK: f32 = 14.0;
 /// The gap between the tick and the bubble.
 const TICK_GAP: f32 = 6.0;
 
-/// Draws how far others have read one of the person's messages, left of its
-/// bottom corner: one check when sent, two once someone has read it (in the
-/// accent colour once everyone has), with "Seen by ..." on hover. Only in
-/// chats that show read receipts; returns whether it drew.
+/// Whether the person's messages in `conversation` get read ticks: a chat
+/// whose receipts the plugin reports.
+fn shows_ticks(app: &App, conversation: &ConversationId) -> bool {
+    matches!(conversation, ConversationId::Chat(chat) if app.read_state(chat, crate::model::Millis::MIN).is_some())
+}
+
+/// Draws how far others have read one of the person's messages, right of
+/// its bottom corner: one check when sent, two once someone has read it (in
+/// the accent colour once everyone has), with "Seen by ..." on hover. Only
+/// sent messages get one.
 fn read_tick(
     ui: &egui::Ui,
     app: &App,
     conversation: &ConversationId,
     message: &Message,
     bubble: egui::Rect,
-) -> bool {
+) {
     let ConversationId::Chat(chat) = conversation else {
-        return false;
+        return;
     };
     if message.deleted || message.delivery != Delivery::Sent || !bubble.is_positive() {
-        return false;
+        return;
     }
     let Some(state) = app.read_state(chat, message.created) else {
-        return false;
+        return;
     };
     let palette = &app.palette;
     let (icon, color) = match (state.seen, state.everyone) {
@@ -282,10 +300,7 @@ fn read_tick(
         _ => (Icon::Check, palette.dim),
     };
     let rect = egui::Rect::from_min_size(
-        egui::pos2(
-            bubble.left() - TICK_GAP - TICK,
-            bubble.bottom() - TICK - 4.0,
-        ),
+        egui::pos2(bubble.right() + TICK_GAP, bubble.bottom() - TICK - 4.0),
         egui::Vec2::splat(TICK),
     );
     icon.image(color, TICK).paint_at(ui, rect);
@@ -295,7 +310,6 @@ fn read_tick(
         Sense::hover(),
     )
     .on_hover_text(state.label);
-    true
 }
 
 /// The author, time and importance over a group of messages. The person's
@@ -357,17 +371,18 @@ fn header_line(
     }
 }
 
-/// Lays `add` out against the right edge of `ui`. Its width is known only
+/// Lays `add` out against the right edge of `ui`, `inset` points in. Its width is known only
 /// afterwards, so it comes from the frame before; the first frame lays it
 /// out invisibly and asks for one more.
 fn right_aligned<R>(
     ui: &mut egui::Ui,
     id: egui::Id,
     max_width: f32,
+    inset: f32,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
-    let right = ui.max_rect().right();
+    let right = ui.max_rect().right() - inset;
     let left = right - known.unwrap_or(max_width).min(max_width);
     let mut child = ui.new_child(
         egui::UiBuilder::new()

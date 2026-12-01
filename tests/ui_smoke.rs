@@ -9200,45 +9200,38 @@ fn own_messages_show_read_ticks_only_with_a_receipts_plugin() {
 }
 
 #[test]
-fn a_group_tick_names_who_has_read_and_unread_says_sent() {
-    let mut h = Harness::new();
-    h.act(Action::OpenConversation(ConversationId::Chat(
-        LAUNCH_CHAT.into(),
-    )));
-    h.frames(40);
-    chaat::demo::populate_receipts_plugin(&mut h.app);
-    let last = own_messages(&h)
-        .iter()
-        .map(|m| m.created)
-        .max()
-        .expect("own messages in the launch chat");
-    chaat::demo::populate_receipts(
-        &mut h.app,
-        LAUNCH_CHAT,
-        &[("u-ada", last), ("u-grace", last - 1)],
-    );
-    h.frames(3);
-    let newest = own_messages(&h)
-        .into_iter()
-        .find(|m| m.created == last)
-        .unwrap()
-        .id;
-    let ticks = read_ticks(&h);
-    let (_, rect) = ticks
-        .into_iter()
-        .find(|(id, _)| *id == newest)
-        .expect("the newest own message has a tick");
-    let texts = hover_texts(&mut h, rect.center());
-    assert!(
-        texts.iter().any(|t| t == "Seen by Ada Lovelace"),
-        "{texts:?}"
-    );
-    // Nobody has read that far: one check, "Sent".
-    h.app.receipts.clear();
-    chaat::demo::populate_receipts(&mut h.app, LAUNCH_CHAT, &[("u-ada", 1)]);
-    h.frames(3);
-    let texts = hover_texts(&mut h, rect.center());
-    assert!(texts.iter().any(|t| t == "Sent"), "{texts:?}");
+fn a_group_tick_sits_right_of_its_bubble_inside_the_window() {
+    for width in [900.0, 1440.0] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        h.act(Action::OpenConversation(ConversationId::Chat(
+            LAUNCH_CHAT.into(),
+        )));
+        h.frames(40);
+        chaat::demo::populate_receipts_plugin(&mut h.app);
+        chaat::demo::populate_receipts(&mut h.app, LAUNCH_CHAT, &[("u-ada", i64::MAX)]);
+        h.frames(3);
+        let ticks = read_ticks(&h);
+        let (_, tick) = visible_tick(&h, &ticks).expect("a tick in view");
+        assert!(tick.right() < width, "inside the window: {tick:?}");
+        // Labels (Seen by Ada, Sent, Seen by everyone) are checked in
+        // app::receipts; here the tick must sit right of an own bubble.
+        let own_text_left = painted_shapes(&h)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::epaint::Shape::Text(text)
+                    if (text.pos.y - tick.top()).abs() < 40.0 && text.pos.x < tick.left() =>
+                {
+                    Some(text.pos.x)
+                }
+                _ => None,
+            })
+            .next();
+        assert!(
+            own_text_left.is_some(),
+            "text of the bubble left of the tick"
+        );
+    }
 }
 
 fn set_demo_alerts_services(
