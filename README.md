@@ -76,7 +76,7 @@ Chaat stays in control of what a plugin gets:
 
 | | Status |
 |---|---|
-| Chats: list, unread, filter by unread, group or meeting chats, history, send, quote replies, reactions, edit, delete, mark read | ✅ Implemented (Graph) |
+| Chats: list, unread, filter by unread, group or meeting chats, history, send, quote replies, forwarded messages (view), reactions, edit, delete, mark read | ✅ Implemented (Graph) |
 | New chats, @mentions in the composer, sending files (OneDrive upload and sharing) | ✅ Implemented |
 | Drafts and unsent messages | ✅ Kept across a restart. A message under 10 minutes old is sent again after a check for a duplicate; older ones and channel replies wait with Retry |
 | Format bar (bold, italic, underline, strikethrough, code, quote, lists), emoji picker and `:shortcodes:` | ✅ Implemented; markdown is styled as you type |
