@@ -80,6 +80,20 @@ pub struct Incoming {
     pub mentions_me: bool,
     pub urgent: bool,
     pub participated: bool,
+    /// Sent a while before Chaat learned of it: while Chaat was closed, the
+    /// computer slept or the connection was down. See [`missed`].
+    pub missed: bool,
+}
+
+/// A message older than this when Chaat learns of it counts as missed.
+/// Change notifications arrive within seconds, so only catch-up (launch,
+/// waking from sleep, reconnecting) brings messages this old.
+pub const MISSED_AFTER: i64 = 10 * 60 * 1000;
+
+/// Whether a message created at `created` is a missed one at `now`
+/// (both ms since the epoch).
+pub fn missed(created: i64, now: i64) -> bool {
+    now - created > MISSED_AFTER
 }
 
 /// The state of the app and the person at that moment.
@@ -102,6 +116,12 @@ pub fn decide(settings: &NotifySettings, incoming: &Incoming, env: &Environment)
     }
     if incoming.urgent {
         return true;
+    }
+    // Catching up stays quiet, so a morning launch doesn't raise a toast per
+    // chat; mentions still notify, under the usual quiet rules. Unread
+    // badges show the rest.
+    if incoming.missed && !incoming.mentions_me {
+        return false;
     }
     if env.dnd && settings.quiet_when_dnd {
         return false;
@@ -160,6 +180,37 @@ mod tests {
             kind: Kind::Group,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn missed_messages_stay_quiet_unless_urgent_or_a_mention() {
+        let s = NotifySettings::default();
+        let missed = Incoming {
+            kind: Kind::Direct,
+            missed: true,
+            ..Default::default()
+        };
+        assert!(!decide(&s, &missed, &env()));
+        let mention = Incoming {
+            mentions_me: true,
+            ..missed
+        };
+        assert!(decide(&s, &mention, &env()));
+        let dnd = Environment { dnd: true, ..env() };
+        assert!(!decide(&s, &mention, &dnd), "a missed mention keeps DND");
+        let urgent = Incoming {
+            urgent: true,
+            ..missed
+        };
+        assert!(decide(&s, &urgent, &dnd));
+    }
+
+    #[test]
+    fn missed_is_older_than_ten_minutes() {
+        let now = 100 * 60 * 1000;
+        assert!(!missed(now - 30_000, now), "a push arrives in seconds");
+        assert!(!missed(now - MISSED_AFTER, now));
+        assert!(missed(now - MISSED_AFTER - 1, now));
     }
 
     #[test]

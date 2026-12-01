@@ -19,15 +19,24 @@ this order:
 4. **Urgent messages** (importance set to urgent in Teams) stop here and
    notify. They get through Do not disturb and quiet during calls, never
    rules 1 to 3.
-5. **Do not disturb**: under "When to stay quiet", on by default. Applies
+5. **Missed while away**: a message sent more than 10 minutes before Chaat
+   learns of it stays quiet unless it mentions you. That covers what arrived
+   while Chaat was closed, the computer slept or the connection was down, so
+   a launch doesn't raise a toast per chat; unread badges show those chats.
+   Push updates arrive within seconds, so live messages are not affected.
+   Without push updates ([realtime.md](realtime.md)), a message Chaat first
+   sees when you come back to the window may already be older than that,
+   and stays quiet too. Mentions go on through the rules below, but only
+   for messages Chaat fetched in full (see the end of this page).
+6. **Do not disturb**: under "When to stay quiet", on by default. Applies
    while your Teams status is Do not disturb.
-6. **During calls and meetings**: under "When to stay quiet", off by default.
+7. **During calls and meetings**: under "When to stay quiet", off by default.
    Applies while your presence shows a call or meeting, or while Chaat has a
    call open.
-7. **Mentions**: a message that mentions you notifies. "Everyone" mentions
+8. **Mentions**: a message that mentions you notifies. "Everyone" mentions
    count. A mention also gets through a local mute.
-8. **Muted chat**: no notification.
-9. **Chat type**:
+9. **Muted chat**: no notification.
+10. **Chat type**:
    - One-on-one chats and channels always notify.
    - Group chats follow "Group chats": All messages or Mentions only.
    - Meeting chats follow "Meeting chats": All messages, After I take part,

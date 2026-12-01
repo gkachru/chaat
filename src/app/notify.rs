@@ -85,6 +85,7 @@ impl App {
             mentions_me: item.mentions_me,
             urgent: item.urgent,
             participated,
+            missed: rules::missed(item.created, crate::time::now()),
         }
     }
 
@@ -557,6 +558,8 @@ mod tests {
         ConversationId::Chat(id.into())
     }
 
+    /// A message `created` ms after a moment a minute ago: recent, not
+    /// missed, and in the order the tests give.
     fn item(id: &str, created: i64) -> NoticeItem {
         NoticeItem {
             message: id.into(),
@@ -564,8 +567,100 @@ mod tests {
             text: format!("text {id}"),
             mentions_me: false,
             urgent: false,
-            created,
+            created: crate::time::now() - 60_000 + created,
         }
+    }
+
+    #[test]
+    fn catching_up_on_launch_is_quiet_except_mentions() {
+        let (mut app, _dir) = demo();
+        let ctx = egui::Context::default();
+        let hour_ago = crate::time::now() - 60 * 60 * 1000;
+        // Launch: the cached list first, then Graph's with newer previews in
+        // two chats, sent while Chaat was closed.
+        let day_ago = crate::time::now() - 24 * 60 * 60 * 1000;
+        // Nothing loaded yet but yesterday's cache.
+        app.conversations.clear();
+        let mut chats = app.chats.clone();
+        for chat in &mut chats {
+            if let Some(preview) = &mut chat.preview {
+                preview.at = day_ago;
+            }
+        }
+        app.handle(
+            AccountEvent::Chats {
+                chats: chats.clone(),
+                cached: true,
+            },
+            &ctx,
+        );
+        // What was cached for the chat: from yesterday.
+        let entry = app.conversations.entry(chat(LAUNCH)).or_default();
+        entry.messages.retain(|m| m.created < day_ago);
+        entry.messages.push(Message {
+            id: "yesterday".into(),
+            created: day_ago,
+            ..Default::default()
+        });
+        for (index, chat) in chats.iter_mut().take(2).enumerate() {
+            chat.preview = Some(crate::model::Preview {
+                message_id: format!("missed-{index}"),
+                author: Some("Grace".into()),
+                author_id: Some("u-grace".into()),
+                text: "sent overnight".into(),
+                at: hour_ago + index as i64,
+                ..Default::default()
+            });
+        }
+        app.handle(
+            AccountEvent::Chats {
+                chats,
+                cached: false,
+            },
+            &ctx,
+        );
+        assert!(app.desktop.recorded().is_empty(), "no toast per chat");
+
+        // A missed message mentioning the person, or an urgent one, still
+        // shows once Chaat loads it.
+        let missed = |id: &str| Message {
+            id: id.into(),
+            created: hour_ago + 100,
+            author: "Grace".into(),
+            author_id: Some("u-grace".into()),
+            body: crate::html::RichText::plain(id),
+            ..Default::default()
+        };
+        let load = |app: &mut App, messages| {
+            app.handle(
+                AccountEvent::Messages {
+                    conversation: chat(LAUNCH),
+                    messages,
+                    merge: Merge::Latest,
+                    more: None,
+                    cached: false,
+                },
+                &ctx,
+            )
+        };
+        load(&mut app, vec![missed("old")]);
+        let plain = missed("plain");
+        let mut mention = missed("mention");
+        mention.created += 1;
+        mention.mentions = vec![app.me().to_owned()];
+        load(&mut app, vec![plain, mention]);
+        let shown = app.desktop.recorded();
+        assert_eq!(shown.len(), 1, "the mention only");
+        assert!(matches!(
+            &shown[0].target,
+            Target::Conversation { message: Some(m), .. } if m == "mention"
+        ));
+
+        // A message that arrives now, after the catch-up, notifies as usual.
+        let mut fresh = missed("fresh");
+        fresh.created = crate::time::now();
+        load(&mut app, vec![fresh]);
+        assert_eq!(app.desktop.recorded().len(), 2);
     }
 
     #[test]
