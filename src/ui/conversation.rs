@@ -11,6 +11,7 @@ mod message;
 mod pins;
 mod recording;
 mod thread;
+mod typing_line;
 
 use egui::{Align, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Sense, Stroke, vec2};
 

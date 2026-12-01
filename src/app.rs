@@ -47,6 +47,7 @@ mod setup;
 mod setup_events;
 mod setup_export;
 mod status;
+mod typing;
 mod unified;
 pub use calls::Docked;
 pub use history::HistoryLayout;
@@ -375,6 +376,9 @@ pub struct Account {
     pub media: HashMap<String, Image>,
     pub loading: HashSet<Resource>,
 
+    /// Who is typing in this account's chats, from the typing plugin.
+    pub typing: crate::typing::TypingState,
+
     pub open: Option<ConversationId>,
     /// People being added to group chats, shown as "Adding…": (chat id, user id).
     pub adding: BTreeSet<(String, String)>,
@@ -456,6 +460,7 @@ impl Account {
             names_asked: HashSet::new(),
             media: HashMap::new(),
             loading: HashSet::new(),
+            typing: crate::typing::TypingState::default(),
             open: None,
             adding: BTreeSet::new(),
             leaving: HashMap::new(),
@@ -728,6 +733,8 @@ pub struct App {
     /// The plugins started, by id, and the path each was started from, so a
     /// changed path restarts that plugin only.
     plugins_started: std::collections::BTreeMap<String, std::path::PathBuf>,
+    /// The person's own typing, for the typing plugin (see `app::typing`).
+    typing_out: typing::OutgoingSession,
     /// The generation each plugin was last started (or stopped) with, and the
     /// last one handed out. Events carry the generation of the start that
     /// produced them; a stopped plugin's entry names a generation no host has.
@@ -918,6 +925,7 @@ impl App {
             ring_raises: calls::RingRaises::default(),
             plugins: Default::default(),
             plugins_started: Default::default(),
+            typing_out: Default::default(),
             plugin_generations: Default::default(),
             push_plugin: Default::default(),
             plugin_generation: 0,
@@ -1250,6 +1258,7 @@ impl App {
         self.handle_clicks();
         self.remind(ctx);
         self.tick_urgent(ctx);
+        self.expire_typing(ctx);
         self.apply_actions(ctx);
         self.save_settings();
     }
@@ -1509,6 +1518,7 @@ impl App {
             }
         }
         self.sync_drafts();
+        self.sync_typing();
         self.send_due_find_search(Instant::now(), ctx);
     }
 
@@ -1731,6 +1741,7 @@ impl App {
     }
 
     pub fn shutdown(&mut self) {
+        self.stop_typing();
         self.save_settings();
         // Every account winds down at once; then wait for all of them.
         for account in &self.accounts {

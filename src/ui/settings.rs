@@ -738,6 +738,25 @@ fn general(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         actions.push(Action::SetKeepRunning(keep));
     }
 
+    if let Some(id) = app.owner_of(crate::plugin::registry::Capability::TypingIndicators) {
+        group(ui, &palette, "Typing indicators");
+        ui.horizontal_wrapped(|ui| {
+            note(
+                ui,
+                &palette,
+                format!(
+                    "Typing indicators come from the {} plugin.",
+                    app.quoted_plugin_name(&id)
+                ),
+            );
+            if widgets::text_button(ui, &palette, "Open plugin \u{203A}", theme::regular(13.0))
+                .clicked()
+            {
+                actions.push(Action::Plugin(PluginAction::Open(id)));
+            }
+        });
+    }
+
     group(ui, &palette, "Presence");
     let mut session = app.settings.presence_session;
     if ui

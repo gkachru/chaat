@@ -194,7 +194,7 @@ replaced file; it does not tell you whether the original file was safe.
 Chaat sends `hello` first. The plugin answers with `ready`.
 
 `hello` carries `host: "chaat"`, `capabilities` (the capabilities Chaat
-knows: `call_alerts`, `presence_display`, `push`, `agents`), `accounts` and
+knows: `call_alerts`, `presence_display`, `push`, `agents`, `typing_indicators`), `accounts` and
 `forget`.
 `accounts` is empty unless the plugin declared the `accounts` need and you
 approved it (see below). `forget` lists accounts signed out of Chaat while the
@@ -218,6 +218,7 @@ Capabilities:
 | `presence_display` | Shows your presence. Any number of plugins |
 | `push` | Receives Graph's change notifications and forwards them (see [Push plugins](#push-plugins)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and only with the `push` need approved |
 | `agents` | Lets an AI agent read cached messages and propose replies and reactions (see [Agent plugins](#agent-plugins)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and only with the `messages` need approved |
+| `typing_indicators` | Reports who is typing in a chat and is told when you type (see [Typing indicators](#typing-indicators)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and Chaat sends it your typing only with the `typing` need approved |
 
 A plugin whose `ready` offers none of the capabilities Chaat knows is
 stopped with a notice and not restarted.
@@ -236,6 +237,7 @@ presence.
 | `accounts` | The ID (`oid.tid`) and sign-in name of each Chaat account, and later changes |
 | `presence` | Your busiest presence across accounts: availability and activity |
 | `push` | One random channel name per account for each run, no account IDs. The plugin sends back notification bodies Graph posted to it |
+| `typing` | For the `typing_indicators` plugin only: `my_typing` signals when you type in a chat (account ID, chat ID, start or stop; never text). Consent text: "your typing" |
 | `messages` | For the `agents` plugin only: answers to its read requests and message events, limited to the chats and channels you allowed per account (Settings › Plugins, "What agents can see"). Consent text: "the text of messages in the chats and channels you allow" |
 
 The first start sends an empty account list. Whatever the need, Chaat never
@@ -294,7 +296,17 @@ Plugin to Chaat:
   plugin and account.
 - `signed_in`: `account`, `username`.
 - `listening`: `account`, `username`; sent each time an account's
-  connection is up.
+  connection is up or what is live for it changes. Two optional fields say
+  what: `services`, a list of what the plugin listens for on this account
+  (`calls`, `typing`; other values are ignored), and `unavailable`, an object
+  from a service to why it is not live (`network`, `sign-in`, `host` or
+  `registrar`; an entry with any other service or reason is dropped).
+  Without `services`, Chaat reads "calls", so an older plugin works as before.
+  The plugin's page shows each account as "Listening for calls", "Listening
+  for calls and typing" or "Listening for typing", followed in the warning
+  color by "typing unavailable (network)" when `unavailable` names typing.
+  Example (`listening_services.json`):
+  `{"v":1,"type":"listening","account":"o1.t1","username":"ada@contoso.com","services":["calls"],"unavailable":{"typing":"network"}}`
 - `incoming_call`: for `call_alerts` plugins. See
   [calling.md](calling.md#when-a-call-rings).
 - `error`: `message`, shown as an error notice that names the plugin
@@ -480,6 +492,44 @@ call or meeting wins. Accounts whose presence is not known are skipped.
 
 This is data about you leaving Chaat for a program you chose. It is sent only
 to plugins that ask for it, and it never includes your status message.
+
+## Typing indicators
+
+Microsoft Graph has no typing API, so a plugin that offers `typing_indicators`
+supplies it. Two messages:
+
+| Direction | Message | Fields and rules |
+|---|---|---|
+| Plugin to Chaat | `typing` | `account`: one of Chaat's account IDs (`oid.tid`). `conversation`: a chat ID Chaat already has (channels are ignored). `sender`: the typer's user ID (1 to 64 hex characters and dashes). `state`: `start` or `stop`. Anything else is dropped |
+| Chaat to plugin | `my_typing` | `account`, `conversation` and `state` (`start` or `stop`). Sent only with the `typing` need approved, only for the open chat of the account in the window, never for a channel or while you edit a sent message |
+
+Fixtures:
+
+```
+plugin -> {"v":1,"type":"typing","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces","sender":"o2","state":"start"}
+chaat  -> {"v":1,"type":"my_typing","account":"o1.t1","conversation":"19:a_b@unq.gbl.spaces","state":"start"}
+```
+
+Rules:
+
+- A typer counts for 22 seconds after the last `start`, until a `stop`, or
+  until a message from them newer than the signal arrives. Repeat `start`
+  about every 20 seconds while someone keeps typing.
+- Chaat shows a typer as an "is typing" line above the composer and in the
+  chat list. It ignores reports about you, unknown accounts and chats, and
+  anyone but the one running plugin.
+- `my_typing` carries no text, draft or anything else from the composer. Chaat
+  sends at most one `start` every 20 seconds per chat, and one `stop` when you
+  clear the text, switch chats, hide the window or quit.
+- Whether to show or send typing is the plugin's own option
+  (`ready.options`, for example "Show when people are typing" and "Let people
+  see when I'm typing"). Chaat sends `my_typing` whenever the need is
+  approved, so a plugin that offers a send option must honor it.
+- The plugin can say through `listening.services` and `listening.unavailable`
+  whether typing is live for an account. Settings › Plugins shows it on the
+  account's row, and says on the plugin's page whether typing indicators come
+  from this plugin or from another one. Settings › General names the plugin
+  that provides them, with a link to its page, while one does.
 
 ## Push plugins
 
@@ -679,10 +729,11 @@ order does not matter). The agent messages Chaat sends (`agent_result`,
 | Chaat to plugin | `action` | `action.json` |
 | Chaat to plugin | `shutdown` | `shutdown.json` |
 | Chaat to plugin | `push_channels` | `push_channels.json` |
+| Chaat to plugin | `my_typing` | `my_typing.json` |
 | Plugin to Chaat | `ready` | `ready.json`, `ready_options.json` (with `needs` and `options`), `ready_options_rich.json` (every option kind, format, limit and `visible_when`) |
 | Plugin to Chaat | `sign_in_required` | `sign_in_required.json` |
 | Plugin to Chaat | `signed_in` | `signed_in.json` |
-| Plugin to Chaat | `listening` | `listening.json` |
+| Plugin to Chaat | `listening` | `listening.json`, `listening_services.json` (with `services` and `unavailable`) |
 | Plugin to Chaat | `incoming_call` | `incoming_call.json` |
 | Plugin to Chaat | `error` | `error.json` |
 | Plugin to Chaat | `option_status` | `option_status.json` |
@@ -692,6 +743,7 @@ order does not matter). The agent messages Chaat sends (`agent_result`,
 | Plugin to Chaat | `push_down` | `push_down.json` |
 | Plugin to Chaat | `agent_query` | `agent_query.json` |
 | Plugin to Chaat | `agent_propose` | `agent_propose.json` |
+| Plugin to Chaat | `typing` | `typing.json` (and `ready_typing.json`, a `ready` with the capability, the need and two options) |
 
 ## A minimal exchange
 
@@ -711,6 +763,7 @@ Plugins stay outside Chaat. Chaat launches only what you add and turn on,
 never ships or updates one, and never gives one its tokens or its settings
 (beyond the plugin's own option values). Beyond account IDs and sign-in
 names, the only data it can send a plugin is your busiest presence, for a
+typing plugin, the chat ID and start or stop when you type (never text), for a
 push plugin, channel names (random, one per account, no account IDs), and,
 for the one agents plugin, the text of cached messages in the chats and
 channels you allowed, and only to a plugin that asked for it and that you

@@ -32,7 +32,10 @@
   across accounts, never the status message), or the random channel names of
   a push plugin (no account IDs), only when the plugin declares
   that need and you approve it in Settings › Plugins, plus the values of the
-  plugin's own options. A push plugin sees subscription ids, `clientState` and
+  plugin's own options. A typing plugin you approved is told the account ID,
+  the chat ID and start or stop when you type in a chat (at most once every 20
+  seconds per chat, plus a stop), never what you type; what it reports about
+  others is shown for a few seconds and kept in memory only. A push plugin sees subscription ids, `clientState` and
   resource paths, never tokens or message text. An agents plugin gets no
   tokens either. Secret option values are kept in the OS credential
   store, not in files, and are not logged. A plugin file that changed since

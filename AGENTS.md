@@ -39,7 +39,14 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   (`agents::proposals`) that does nothing until the person clicks Send,
   Accept or Edit; Chaat never sends or reacts on a plugin's say-so, and
   proposing needs the account's propose switch plus read access. Never log
-  message text. Beyond that, Chaat
+  message text. The `typing` need is narrower still: only for the first
+  enabled, running plugin that offers `typing_indicators`, and only once the
+  person approved the need, may Chaat send it typing signals: the account ID,
+  the chat ID and start or stop, when the person types in that chat. Never
+  text, drafts or anything else from the composer; at most one start every
+  20 seconds per chat, plus a stop. Typing events from the plugin are
+  untrusted and only show as a short-lived "is typing" hint for chats Chaat
+  already has. Beyond that, Chaat
   sends a plugin only the values of that plugin's own options, with secret
   ones read from the credential store by the backend worker, never from
   settings files, and never logged. A plugin file that changed since the
@@ -131,6 +138,9 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
 - Dense, calm, readable. Use the palette in `theme.rs`, the shared widgets in
   `ui/widgets.rs`, and the type scale (11, 12, 13, 14, 15, 18, 20, 24, 30
   points). Avoid new sizes; each one grows the glyph atlas.
+- The typing dots above the composer are the one allowed animation: they
+  repaint about 3 times a second, only while a typing line is visible and the
+  window is shown.
 - New icons are 24 px Lucide outlines in white (`assets/icons/`), listed in
   the `icons!` table in `theme.rs`. Prefer fastframe's shared Lucide icons.
 - Check changes in both themes and at narrow and wide sizes, in

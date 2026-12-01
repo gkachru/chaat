@@ -182,7 +182,23 @@ impl App {
         if merge == Merge::Older && !messages.is_empty() {
             entry.restore_history_anchor = true;
         }
+        // Whoever wrote these is no longer typing (a message older than the
+        // typing leaves it be).
+        let writers: Vec<(String, crate::model::Millis)> = match &conversation {
+            ConversationId::Chat(_) => messages
+                .iter()
+                .filter(|m| !m.system && !m.deleted && !m.is_from(&me))
+                .filter_map(|m| Some((m.author_id.clone()?, m.created)))
+                .collect(),
+            _ => Vec::new(),
+        };
         entry.merge(messages, merge);
+        if let ConversationId::Chat(chat_id) = &conversation {
+            for (author, created) in writers {
+                self.typing_message_from(chat_id, &author, created);
+            }
+        }
+        let entry = self.conversations.entry(conversation.clone()).or_default();
         if let Some(more) = more {
             // A cached page says history may exist. It must not undo an
             // end-of-history answer Graph already gave in this process.

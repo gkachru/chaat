@@ -115,6 +115,12 @@ Teams clients from billable ACS usage. Chaat opens documented
 [Teams deep links][deep-links] and keeps media and call controls in Teams.
 See [calling.md](calling.md) for current behavior and remaining live checks.
 
+## Typing
+
+Microsoft documents no Graph API to read or send typing indicators, so Chaat has
+none of its own. Typing indicators come only from an optional plugin, and what
+that plugin does to get them is its own business ([plugins.md](plugins.md#typing-indicators)).
+
 ## Recordings
 
 Chaat reads the link to a meeting recording from the chat message Teams

@@ -1137,6 +1137,18 @@ fn turn_off_question_texts() {
         app.turn_off_question("a").as_deref(),
         Some("Turn off “Alpha”? “Beta” provides call alerts instead.")
     );
+    // Typing only: its own words, never the call alerts ones.
+    app.plugins.get_mut("a").unwrap().offers = vec![Capability::TypingIndicators];
+    app.plugins.get_mut("b").unwrap().offers = vec![];
+    assert_eq!(
+        app.turn_off_question("a").as_deref(),
+        Some("Turn off “Alpha”? Chaat stops showing typing indicators from this plugin.")
+    );
+    app.plugins.get_mut("b").unwrap().offers = vec![Capability::TypingIndicators];
+    assert_eq!(
+        app.turn_off_question("a").as_deref(),
+        Some("Turn off “Alpha”? “Beta” provides typing indicators instead.")
+    );
     // A relay address set: push is left out, and with nothing else
     // provided no question is asked.
     app.plugins.get_mut("a").unwrap().offers = vec![Capability::Push];
@@ -1845,6 +1857,7 @@ fn a_non_owner_call_alerts_plugin_shows_no_sign_in_notices() {
             "second",
             PluginEvent::Listening {
                 account: "u-me.demo".into(),
+                services: Default::default(),
             },
         ),
         &ctx,
@@ -2039,6 +2052,7 @@ fn an_account_error_names_the_account_and_stops_listening() {
             "ca",
             crate::plugin::event::PluginEvent::Listening {
                 account: FABRIKAM.into(),
+                services: Default::default(),
             },
         ),
         &ctx,
@@ -2251,6 +2265,7 @@ fn events_for_unknown_accounts_are_dropped() {
             "ca",
             crate::plugin::event::PluginEvent::Listening {
                 account: "u-stranger.t9".into(),
+                services: Default::default(),
             },
         ),
         &ctx,
@@ -2291,6 +2306,7 @@ fn events_for_unknown_accounts_are_dropped() {
             "ca",
             crate::plugin::event::PluginEvent::Listening {
                 account: "u-me.t1".into(),
+                services: Default::default(),
             },
         ),
         &ctx,
@@ -2750,4 +2766,25 @@ fn plugin_toasts_are_quoted_and_limited() {
         stopped(&mut app, "light", "third");
         assert!(app.toasts.iter().any(|t| t.text.ends_with(": third")));
     }
+}
+
+#[test]
+fn my_typing_is_held_back_until_the_person_allows_typing() {
+    let my_typing = || HostMessage::MyTyping {
+        account: "o1.t1".into(),
+        conversation: "19:a@b".into(),
+        state: "start".into(),
+    };
+    let (mut app, mut commands) = option_app();
+    app.settings.plugins[0].needs = vec!["typing".into()];
+    app.plugins.entry("p".into()).or_default().running = true;
+    app.send_to_plugin("p", my_typing());
+    assert_eq!(sent_count(&mut commands), 0);
+    app.settings.plugins[0].approved_needs = vec!["typing".into()];
+    app.send_to_plugin("p", my_typing());
+    assert_eq!(sent_count(&mut commands), 1);
+    // Allowed, but never declared in the plugin's last ready.
+    app.settings.plugins[0].needs.clear();
+    app.send_to_plugin("p", my_typing());
+    assert_eq!(sent_count(&mut commands), 0);
 }

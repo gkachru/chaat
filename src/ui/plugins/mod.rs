@@ -44,6 +44,9 @@ fn need_words(need: &str) -> &'static str {
         "options" => "its own settings below",
         "push" => "your update notifications: which chats changed and when, no message text",
         "messages" => "the text of messages in the chats and channels you allow",
+        "typing" => {
+            "which chat you are typing in, so others can see you typing, never what you type"
+        }
         _ => "something Chaat does not know",
     }
 }

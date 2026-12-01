@@ -154,6 +154,7 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
             bottom: 14,
         }))
         .show(ui, |ui| {
+            super::typing_line::typing_row(app, ui, conversation);
             crate::ui::agents::proposal_card(ui, app, conversation, &mut actions);
             sending_as(app, ui, conversation, &mut actions);
             composer_top = Some(ui.cursor().min);

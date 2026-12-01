@@ -487,6 +487,7 @@ fn each_account_gets_its_own_sign_in_card() {
             "ca",
             crate::plugin::event::PluginEvent::Listening {
                 account: FABRIKAM.into(),
+                services: Default::default(),
             },
         ),
         &ctx,

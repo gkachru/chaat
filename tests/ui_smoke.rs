@@ -8966,3 +8966,281 @@ fn other_account_rows_ask_photos_once() {
     );
     assert!(!asked.is_empty(), "account 1 rows ask for missing photos");
 }
+
+const LAUNCH_CHAT: &str = "19:demo-launch@thread.v2";
+
+/// The y of the composer's placeholder: where the composer sits.
+fn composer_y(h: &Harness) -> f32 {
+    painted_shapes(h)
+        .into_iter()
+        .find_map(|shape| match shape {
+            egui::epaint::Shape::Text(text) if text.galley.job.text.starts_with("Message ") => {
+                Some(text.pos.y)
+            }
+            _ => None,
+        })
+        .expect("composer placeholder is painted")
+}
+
+/// Whether the typing line is among the reasons for the last repaint.
+fn repainted_by_typing(h: &Harness) -> bool {
+    h.ctx
+        .repaint_causes()
+        .iter()
+        .any(|cause| cause.to_string().contains("typing_line"))
+}
+
+#[test]
+fn typing_shows_above_the_composer_and_in_the_chat_list() {
+    let cases: [(&str, &[&str], &str, &str); 3] = [
+        (
+            ADA_CHAT,
+            &["u-ada"],
+            "Ada Lovelace is typing",
+            "typing\u{2026}",
+        ),
+        (
+            LAUNCH_CHAT,
+            &["u-ada", "u-grace"],
+            "Ada Lovelace and Grace Hopper are typing",
+            "2 people are typing\u{2026}",
+        ),
+        (
+            LAUNCH_CHAT,
+            &["u-ada", "u-grace", "u-margaret", "u-katherine"],
+            "Ada Lovelace, Grace Hopper and 2 others are typing",
+            "4 people are typing\u{2026}",
+        ),
+    ];
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        for width in [900.0, 1440.0] {
+            for (chat, users, line, preview) in cases {
+                let mut h = Harness::new();
+                h.size.x = width;
+                h.app.settings.theme = theme.clone();
+                chaat::demo::populate_typing_plugin(&mut h.app);
+                h.act(Action::OpenConversation(ConversationId::Chat(chat.into())));
+                h.frames(40);
+                let before = composer_y(&h);
+                assert!(
+                    !repainted_by_typing(&h),
+                    "nobody typing: the typing line asks for no repaints"
+                );
+                assert!(find_text(&h, line).is_empty());
+                chaat::demo::populate_typing(&mut h.app, chat, users);
+                h.frames(5);
+                assert_eq!(
+                    find_text(&h, line).len(),
+                    1,
+                    "the typing line draws ({theme:?}, {width}): {:?}",
+                    painted_texts(&h)
+                );
+                assert!(
+                    !find_text(&h, preview).is_empty(),
+                    "the chat list says {preview:?} ({theme:?}, {width})"
+                );
+                assert!(
+                    (composer_y(&h) - before).abs() < 0.5,
+                    "the composer does not move when typing starts"
+                );
+                assert!(
+                    repainted_by_typing(&h),
+                    "the dots ask for repaints: {:?}",
+                    h.ctx.repaint_causes()
+                );
+                assert!(
+                    h.repaint_after <= std::time::Duration::from_millis(340),
+                    "about three frames a second: {:?}",
+                    h.repaint_after
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_typing_line_goes_when_the_typer_stops_and_the_window_settles() {
+    let mut h = Harness::new();
+    chaat::demo::populate_typing_plugin(&mut h.app);
+    h.frames(3);
+    h.act(Action::OpenConversation(ConversationId::Chat(
+        ADA_CHAT.into(),
+    )));
+    h.frames(40);
+    chaat::demo::populate_typing(&mut h.app, ADA_CHAT, &["u-ada"]);
+    h.frames(3);
+    assert_eq!(find_text(&h, "Ada Lovelace is typing").len(), 1);
+    h.app.typing.clear(ADA_CHAT, "u-ada");
+    h.frames(40);
+    assert!(find_text(&h, "Ada Lovelace is typing").is_empty());
+    assert!(!repainted_by_typing(&h));
+}
+
+/// The y of the lowest text in the conversation pane above the composer: the
+/// end of the history, which the typing row pushes up.
+fn history_bottom(h: &Harness) -> f32 {
+    let limit = composer_y(h);
+    painted_shapes(h)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::epaint::Shape::Text(text) if text.pos.x > 400.0 && text.pos.y < limit - 1.0 => {
+                Some(text.pos.y)
+            }
+            _ => None,
+        })
+        .fold(f32::MIN, f32::max)
+}
+
+#[test]
+fn no_row_is_reserved_without_a_typing_plugin() {
+    let mut with_row = Harness::new();
+    chaat::demo::populate_typing_plugin(&mut with_row.app);
+    with_row.act(Action::OpenConversation(ConversationId::Chat(
+        ADA_CHAT.into(),
+    )));
+    with_row.frames(40);
+    let reserved = history_bottom(&with_row);
+
+    let mut h = Harness::new();
+    h.act(Action::OpenConversation(ConversationId::Chat(
+        ADA_CHAT.into(),
+    )));
+    h.frames(40);
+    let plain = history_bottom(&h);
+    assert!(
+        plain - reserved >= 19.5,
+        "the row is reserved only with a plugin: {reserved} vs {plain}"
+    );
+    // Typing events from nobody's plugin draw nothing and move nothing.
+    chaat::demo::populate_typing(&mut h.app, ADA_CHAT, &["u-ada"]);
+    h.frames(5);
+    assert!(find_text(&h, "Ada Lovelace is typing").is_empty());
+    assert!((history_bottom(&h) - plain).abs() < 0.5);
+}
+
+fn set_demo_alerts_services(
+    h: &mut Harness,
+    services: Option<&[&str]>,
+    unavailable: &[(&str, &str)],
+) {
+    let account = h.app.plugin_accounts()[0].id.clone();
+    let state = h.app.plugins.get_mut("demo-alerts").unwrap();
+    state.listening = vec![account.clone()];
+    state.listening_services.insert(
+        account,
+        chaat::plugin::event::AccountServices {
+            services: services.map(|s| s.iter().map(|s| (*s).to_owned()).collect()),
+            unavailable: unavailable
+                .iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect(),
+        },
+    );
+}
+
+#[test]
+fn account_rows_say_what_the_plugin_listens_for() {
+    for width in [480.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = plugins_settings_harness_for("demo-alerts", width, theme.clone());
+            // Nothing said about services: calls, as before.
+            assert!(!find_text(&h, "Listening for calls").is_empty());
+            for (services, unavailable, wanted) in [
+                (Some(&["calls"][..]), &[][..], "Listening for calls"),
+                (
+                    Some(&["calls", "typing"][..]),
+                    &[][..],
+                    "Listening for calls and typing",
+                ),
+                (Some(&["typing"][..]), &[][..], "Listening for typing"),
+                (
+                    Some(&["calls"][..]),
+                    &[("typing", "network")][..],
+                    "Listening for calls",
+                ),
+            ] {
+                set_demo_alerts_services(&mut h, services, unavailable);
+                h.frames(2);
+                assert_eq!(
+                    find_text(&h, wanted).len(),
+                    1,
+                    "{wanted:?} at {width} in {theme:?}: {:?}",
+                    painted_texts(&h)
+                );
+                let unavailable_shown = painted_texts(&h)
+                    .iter()
+                    .any(|t| t == " \u{00B7} typing unavailable (network)");
+                assert_eq!(unavailable_shown, !unavailable.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_plugin_page_names_the_typing_provider_once() {
+    for width in [480.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = plugins_settings_harness_for("demo-alerts", width, theme.clone());
+            assert!(find_text(&h, "Typing indicators come from this plugin.").is_empty());
+            h.app.plugins.get_mut("demo-alerts").unwrap().offers = vec![
+                chaat::plugin::registry::Capability::CallAlerts,
+                chaat::plugin::registry::Capability::TypingIndicators,
+            ];
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, "Typing indicators come from this plugin.").len(),
+                1,
+                "{:?}",
+                painted_texts(&h)
+            );
+            assert_eq!(
+                find_text(&h, "Call alerts come from this plugin.").len(),
+                1,
+                "no duplicate call alerts line"
+            );
+            assert!(find_text(&h, "Open Calls \u{203A}").len() == 1);
+
+            // A later plugin that also offers typing is ignored.
+            chaat::demo::populate_typing_plugin(&mut h.app);
+            h.app.plugins_view = PluginsView::Plugin("demo-typing".into());
+            h.frames(2);
+            assert_eq!(
+                find_text(
+                    &h,
+                    "Another plugin provides typing indicators, so this one's are ignored."
+                )
+                .len(),
+                1,
+                "{:?}",
+                painted_texts(&h)
+            );
+            assert!(find_text(&h, "Typing indicators come from this plugin.").is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_general_page_points_to_the_typing_plugin_only_when_there_is_one() {
+    let pointer = "Typing indicators come from the \u{201C}demo-typing\u{201D} plugin.";
+    for width in [480.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size = egui::vec2(width, 3000.0);
+            h.app.settings.theme = theme.clone();
+            h.act(Action::ShowSettingsPage(SettingsPage::General));
+            h.frames(2);
+            assert!(find_text(&h, pointer).is_empty());
+            assert!(find_text(&h, "Open plugin \u{203A}").is_empty());
+
+            chaat::demo::populate_typing_plugin(&mut h.app);
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, pointer).len(),
+                1,
+                "{width} {theme:?}: {:?}",
+                painted_texts(&h)
+            );
+            assert_eq!(find_text(&h, "Open plugin \u{203A}").len(), 1);
+        }
+    }
+}

@@ -544,7 +544,21 @@ fn row(
     // An unsent draft stands in for the last message, except in the chat
     // that is open.
     let draft = (!selected).then(|| draft_preview(acct, &chat.id)).flatten();
+    // Someone typing is live, so it comes before a draft and the last message.
+    let typers: Vec<String> = app
+        .typing_names_in(j, &chat.id)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
     let preview_galley = match &draft {
+        _ if !typers.is_empty() => elided_styled(
+            ui,
+            &crate::typing::preview_label(&typers, chat.kind == ChatKind::OneOnOne),
+            theme::regular(13.0),
+            palette.accent,
+            preview_width,
+            true,
+        ),
         Some(text) => draft_galley(ui, text, palette, preview_width),
         None => elided_styled(
             ui,

@@ -42,5 +42,6 @@ pub mod sync;
 pub mod theme;
 pub mod time;
 pub mod touchpad;
+pub mod typing;
 pub mod ui;
 pub mod updates;

@@ -7,10 +7,22 @@ use crate::calling::alerts::{is_microsoft_sign_in_page, is_user_code, ring_timeo
 use crate::plugin::agent::{AgentProposal, AgentQuery, parse_proposal, parse_query};
 use crate::plugin::host::HostEvent;
 use crate::plugin::protocol::{
-    OptionChoice, OptionSpec, PluginInfo, PluginMessage, StatusState, account_id, clean_choices,
-    clean_options, is_push_channel, option_id, plain_text, push_origin,
+    OptionChoice, OptionSpec, PluginInfo, PluginMessage, StatusState, account_id,
+    chat_conversation_id, clean_choices, clean_options, is_push_channel, option_id, plain_text,
+    push_origin, typing_sender_id,
 };
 use crate::plugin::registry;
+
+/// What a plugin says it provides for one account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountServices {
+    /// The services it listens for (`calls`, `typing`); `None` when it did
+    /// not say, which means calls.
+    pub services: Option<Vec<String>>,
+    /// Services it cannot provide, each with a reason from the protocol's
+    /// fixed list (`network`, `sign-in`, `host`, `registrar`).
+    pub unavailable: Vec<(String, String)>,
+}
 
 /// Something a plugin did, for the app to act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +50,7 @@ pub enum PluginEvent {
     },
     Listening {
         account: String,
+        services: AccountServices,
     },
     Error {
         account: Option<String>,
@@ -67,6 +80,14 @@ pub enum PluginEvent {
     },
     /// A push receiver message; see `push_event`.
     Push(PushEvent),
+    /// Someone started (`start`) or stopped typing in a chat. The ids passed
+    /// their shape checks; whether the chat exists is Chaat's to decide.
+    Typing {
+        account: String,
+        conversation: String,
+        sender: String,
+        start: bool,
+    },
     /// A read request from the agents plugin, for one account.
     AgentQuery {
         request: u64,
@@ -208,8 +229,17 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
         PluginMessage::SignedIn { account, .. } => Some(PluginEvent::SignedIn {
             account: account.as_deref().and_then(account_id),
         }),
-        PluginMessage::Listening { account, .. } => Some(PluginEvent::Listening {
+        PluginMessage::Listening {
+            account,
+            services,
+            unavailable,
+            ..
+        } => Some(PluginEvent::Listening {
             account: account_id(&account)?,
+            services: AccountServices {
+                services,
+                unavailable,
+            },
         }),
         PluginMessage::Error { message, account } => {
             let message = plain_text(&message?, 200)?;
@@ -243,6 +273,21 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
             request: id,
             account: account_id(&account)?,
             proposal: parse_proposal(&proposal)?,
+        }),
+        PluginMessage::Typing {
+            account,
+            conversation,
+            sender,
+            state,
+        } => Some(PluginEvent::Typing {
+            account: account_id(&account)?,
+            conversation: chat_conversation_id(&conversation)?,
+            sender: typing_sender_id(&sender)?,
+            start: match state.as_str() {
+                "start" => true,
+                "stop" => false,
+                _ => return None,
+            },
         }),
         PluginMessage::Other => None,
     }
@@ -486,7 +531,8 @@ mod tests {
         assert_eq!(
             event(HostEvent::Message(listening)),
             Some(PluginEvent::Listening {
-                account: "o1.t1".into()
+                account: "o1.t1".into(),
+                services: Default::default()
             })
         );
     }
@@ -636,6 +682,42 @@ mod tests {
 
     fn event_of(value: serde_json::Value) -> Option<PluginEvent> {
         event(HostEvent::Message(parsed(value)))
+    }
+
+    #[test]
+    fn typing_becomes_an_event_and_hostile_input_is_dropped() {
+        let typing = |conversation: &str, sender: &str, state: &str| {
+            event_of(json!({"v":1,"type":"typing","account":"o1.t1",
+                "conversation":conversation,"sender":sender,"state":state}))
+        };
+        let chat = "19:a_b@unq.gbl.spaces";
+        assert_eq!(
+            typing(chat, "ab-12", "start"),
+            Some(PluginEvent::Typing {
+                account: "o1.t1".into(),
+                conversation: chat.into(),
+                sender: "ab-12".into(),
+                start: true,
+            })
+        );
+        assert!(matches!(
+            typing(chat, "ab", "stop"),
+            Some(PluginEvent::Typing { start: false, .. })
+        ));
+        for state in ["", "Start", "typing", "start "] {
+            assert_eq!(typing(chat, "ab", state), None, "{state:?}");
+        }
+        for conversation in ["", "48:notes", "19:a b@c", "19:a@c/../x", "19:abc"] {
+            assert_eq!(typing(conversation, "ab", "start"), None);
+        }
+        assert_eq!(typing(chat, "../x", "start"), None);
+        let bad_account = event_of(json!({"v":1,"type":"typing","account":"x",
+            "conversation":chat,"sender":"ab","state":"start"}));
+        assert_eq!(bad_account, None);
+        assert_eq!(
+            PluginMessage::parse(r#"{"v":1,"type":"typing","account":5}"#),
+            None
+        );
     }
 
     #[test]

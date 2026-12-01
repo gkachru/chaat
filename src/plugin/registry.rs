@@ -15,8 +15,18 @@ pub const PUSH: &str = "push";
 /// replies and reactions the person approves. One such plugin at a time.
 pub const AGENTS: &str = "agents";
 
+/// Tells Chaat who is typing in a chat, and is told when the person types.
+/// One such plugin at a time.
+pub const TYPING_INDICATORS: &str = "typing_indicators";
+
 /// The capabilities Chaat knows.
-pub const KNOWN: &[&str] = &[CALL_ALERTS, PRESENCE_DISPLAY, PUSH, AGENTS];
+pub const KNOWN: &[&str] = &[
+    CALL_ALERTS,
+    PRESENCE_DISPLAY,
+    PUSH,
+    AGENTS,
+    TYPING_INDICATORS,
+];
 
 /// A capability Chaat knows, the typed form of the strings in [`KNOWN`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,15 +35,17 @@ pub enum Capability {
     PresenceDisplay,
     Push,
     Agents,
+    TypingIndicators,
 }
 
 impl Capability {
     /// Every capability, in the order Chaat lists them.
-    pub const ALL: [Capability; 4] = [
+    pub const ALL: [Capability; 5] = [
         Capability::CallAlerts,
         Capability::PresenceDisplay,
         Capability::Push,
         Capability::Agents,
+        Capability::TypingIndicators,
     ];
 
     /// The name a plugin uses in `ready.capabilities`.
@@ -43,6 +55,7 @@ impl Capability {
             Capability::PresenceDisplay => PRESENCE_DISPLAY,
             Capability::Push => PUSH,
             Capability::Agents => AGENTS,
+            Capability::TypingIndicators => TYPING_INDICATORS,
         }
     }
 
@@ -55,7 +68,10 @@ impl Capability {
     pub fn is_exclusive(self) -> bool {
         matches!(
             self,
-            Capability::CallAlerts | Capability::Push | Capability::Agents
+            Capability::CallAlerts
+                | Capability::Push
+                | Capability::Agents
+                | Capability::TypingIndicators
         )
     }
 }
@@ -68,11 +84,18 @@ pub enum Need {
     Presence,
     Push,
     Messages,
+    Typing,
 }
 
 impl Need {
     /// Every need, in the order Chaat lists them.
-    pub const ALL: [Need; 4] = [Need::Accounts, Need::Presence, Need::Push, Need::Messages];
+    pub const ALL: [Need; 5] = [
+        Need::Accounts,
+        Need::Presence,
+        Need::Push,
+        Need::Messages,
+        Need::Typing,
+    ];
 
     /// The name a plugin uses in `ready.needs`.
     pub fn as_str(self) -> &'static str {
@@ -81,6 +104,7 @@ impl Need {
             Need::Presence => "presence",
             Need::Push => PUSH,
             Need::Messages => "messages",
+            Need::Typing => "typing",
         }
     }
 
@@ -163,6 +187,17 @@ mod tests {
     }
 
     #[test]
+    fn registry_knows_typing() {
+        assert!(KNOWN.contains(&"typing_indicators"));
+        assert!(is_exclusive(TYPING_INDICATORS));
+        assert_eq!(
+            offered(&strings(&["typing_indicators", "x"])),
+            [Capability::TypingIndicators]
+        );
+        assert_eq!(needs(&strings(&["typing", "x"])), [Need::Typing]);
+    }
+
+    #[test]
     fn only_call_alerts_push_and_agents_are_exclusive() {
         assert!(is_exclusive(CALL_ALERTS));
         assert!(!is_exclusive(PRESENCE_DISPLAY));
@@ -178,7 +213,10 @@ mod tests {
         assert_eq!(Need::parse("status"), None);
         assert_eq!(Need::parse(""), None);
         let names: Vec<&str> = Need::ALL.iter().map(|n| n.as_str()).collect();
-        assert_eq!(names, ["accounts", "presence", "push", "messages"]);
+        assert_eq!(
+            names,
+            ["accounts", "presence", "push", "messages", "typing"]
+        );
     }
 
     #[test]
@@ -197,7 +235,10 @@ mod tests {
         for capability in Capability::ALL {
             let expected = matches!(
                 capability,
-                Capability::CallAlerts | Capability::Push | Capability::Agents
+                Capability::CallAlerts
+                    | Capability::Push
+                    | Capability::Agents
+                    | Capability::TypingIndicators
             );
             assert_eq!(capability.is_exclusive(), expected);
             assert_eq!(is_exclusive(capability.as_str()), expected);

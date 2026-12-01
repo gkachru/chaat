@@ -297,23 +297,34 @@ fn status_section(
             "Another plugin provides call alerts, so this one's rings are ignored.",
         );
     }
+    let offers_typing = state.is_some_and(|s| s.offers.contains(&Capability::TypingIndicators));
+    let typing_owner = app.owner_of(Capability::TypingIndicators);
+    if offers_typing && entry.enabled && typing_owner.as_deref().is_some_and(|o| o != entry.id) {
+        note(
+            ui,
+            &palette,
+            "Another plugin provides typing indicators, so this one's are ignored.",
+        );
+    }
     for capability in app.plugin_provides(&entry.id) {
-        let (line, label, page) = if capability == Capability::Push {
-            (
+        let (line, link) = match capability {
+            Capability::Push => (
                 "Push updates use this plugin's tunnel.",
-                "Open Push updates \u{203A}",
-                SettingsPage::Push,
-            )
-        } else {
-            (
+                Some(("Open Push updates \u{203A}", SettingsPage::Push)),
+            ),
+            Capability::CallAlerts => (
                 "Call alerts come from this plugin.",
-                "Open Calls \u{203A}",
-                SettingsPage::Calls,
-            )
+                Some(("Open Calls \u{203A}", SettingsPage::Calls)),
+            ),
+            Capability::TypingIndicators => ("Typing indicators come from this plugin.", None),
+            // Provided elsewhere, not by `plugin_provides`.
+            Capability::PresenceDisplay | Capability::Agents => continue,
         };
         ui.horizontal_wrapped(|ui| {
             note(ui, &palette, line);
-            if widgets::text_button(ui, &palette, label, theme::regular(13.0)).clicked() {
+            if let Some((label, page)) = link
+                && widgets::text_button(ui, &palette, label, theme::regular(13.0)).clicked()
+            {
                 actions.push(Action::ShowSettingsPage(page));
             }
         });
@@ -447,6 +458,17 @@ fn link_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
+/// What the plugin listens for on an account, from the services it names.
+/// An empty list still reads as calls, the plugin's older behavior.
+fn listening_words(services: &[String]) -> &'static str {
+    let has = |name: &str| services.iter().any(|s| s == name);
+    match (has("calls"), has("typing")) {
+        (true, true) => "Listening for calls and typing",
+        (false, true) => "Listening for typing",
+        _ => "Listening for calls",
+    }
+}
+
 /// One row per Chaat account: whether the plugin listens for it or waits for
 /// a sign-in, with a button to ask for a fresh code.
 fn account_rows(
@@ -469,8 +491,16 @@ fn account_rows(
         } else {
             account.username.clone()
         };
+        let detail = state.listening_services.get(&account.id);
+        let live = detail.and_then(|d| d.services.as_deref());
         let (text, color) = if listening {
-            ("Listening for calls", palette.success)
+            (
+                match live {
+                    Some(services) => listening_words(services),
+                    None => "Listening for calls",
+                },
+                palette.success,
+            )
         } else if waiting {
             ("Waiting for sign-in", palette.warning)
         } else {
@@ -492,6 +522,19 @@ fn account_rows(
                         .font(theme::regular(12.0))
                         .color(color),
                 );
+                if listening
+                    && let Some((_, reason)) = detail.and_then(|d| {
+                        d.unavailable
+                            .iter()
+                            .find(|(service, _)| service == "typing")
+                    })
+                {
+                    ui.label(
+                        egui::RichText::new(format!(" \u{00B7} typing unavailable ({reason})"))
+                            .font(theme::regular(12.0))
+                            .color(palette.warning),
+                    );
+                }
                 if waiting && widgets::secondary_button(ui, &palette, "New code").clicked() {
                     actions.push(Action::Plugin(PluginAction::SignIn {
                         plugin: entry.id.clone(),

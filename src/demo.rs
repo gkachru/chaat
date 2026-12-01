@@ -1304,6 +1304,33 @@ fn meeting(
     }
 }
 
+/// For tests: a typing indicators plugin that is on and running, so the
+/// chat reserves its line above the composer. The normal demo has none.
+pub fn populate_typing_plugin(app: &mut App) {
+    use crate::plugin::registry::Capability;
+    use crate::settings::PluginEntry;
+
+    app.settings.plugins.push(PluginEntry {
+        id: "demo-typing".into(),
+        path: "plugins/typing.exe".into(),
+        enabled: true,
+        ..Default::default()
+    });
+    let state = app.plugins.entry("demo-typing".into()).or_default();
+    state.running = true;
+    state.offers = vec![Capability::TypingIndicators];
+}
+
+/// For tests: `users` are typing in `chat` of the active account, as if the
+/// typing plugin had just said so. The normal demo has nobody typing.
+pub fn populate_typing(app: &mut App, chat: &str, users: &[&str]) {
+    let now = std::time::Instant::now();
+    let at = crate::time::now();
+    for user in users {
+        app.typing.start(chat, user, now, at);
+    }
+}
+
 /// The demo chat the agent samples sit in.
 pub const AGENTS_CHAT: &str = "19:demo-ada@unq.gbl.spaces";
 

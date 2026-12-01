@@ -93,6 +93,14 @@ pub enum HostMessage {
         account: String,
         event: serde_json::Value,
     },
+    /// The person started or stopped typing in a chat (`state` is `start` or
+    /// `stop`); a conversation id and nothing of what is typed. Only sent to
+    /// a plugin that needs `typing`.
+    MyTyping {
+        account: String,
+        conversation: String,
+        state: String,
+    },
     Shutdown,
 }
 
@@ -156,6 +164,16 @@ pub enum PluginMessage {
         account: String,
         #[serde(default, deserialize_with = "lenient_text")]
         username: Option<String>,
+        /// What it listens for on this account (`calls`, `typing`; unknown
+        /// values dropped). `None` when absent: a plugin that predates the
+        /// field listens for calls.
+        #[serde(default, deserialize_with = "lenient_services")]
+        services: Option<Vec<String>>,
+        /// Services it cannot provide on this account, with the reason
+        /// (`network`, `sign-in`, `host`, `registrar`; anything else drops
+        /// the entry).
+        #[serde(default, deserialize_with = "lenient_unavailable")]
+        unavailable: Vec<(String, String)>,
     },
     IncomingCall {
         id: String,
@@ -222,6 +240,14 @@ pub enum PluginMessage {
         id: u64,
         account: String,
         proposal: serde_json::Value,
+    },
+    /// Someone started or stopped typing in a chat. `state` is raw (`start` or
+    /// `stop`), see `PluginEvent::Typing`.
+    Typing {
+        account: String,
+        conversation: String,
+        sender: String,
+        state: String,
     },
     #[serde(other)]
     Other,
@@ -365,6 +391,26 @@ pub fn account_id(text: &str) -> Option<String> {
         !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
     (text.len() <= 100 && part_ok(oid) && part_ok(tid)).then(|| text.to_owned())
+}
+
+/// A chat id from a plugin: starts with `19:`, has an `@`, at most 256
+/// characters, only letters, digits and `: @ . _ -`.
+pub fn chat_conversation_id(text: &str) -> Option<String> {
+    (text.starts_with("19:")
+        && text.contains('@')
+        && text.len() <= 256
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'@' | b'.' | b'_' | b'-')))
+    .then(|| text.to_owned())
+}
+
+/// A user's object id from a plugin: 1 to 64 hex characters and dashes.
+pub fn typing_sender_id(text: &str) -> Option<String> {
+    (!text.is_empty()
+        && text.len() <= 64
+        && text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+    .then(|| text.to_owned())
 }
 
 /// The most options a plugin may describe.
@@ -704,6 +750,47 @@ fn lenient_strings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>
     })
 }
 
+/// The services a `listening` message may name.
+pub const LISTENING_SERVICES: [&str; 2] = ["calls", "typing"];
+/// The reasons a service may be unavailable.
+pub const UNAVAILABLE_REASONS: [&str; 4] = ["network", "sign-in", "host", "registrar"];
+
+/// The known services of an array; `None` for anything that is not an array.
+fn lenient_services<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        // Each known service once, in the fixed order, however long the array.
+        serde_json::Value::Array(items) => Some(
+            LISTENING_SERVICES
+                .iter()
+                .filter(|service| items.iter().any(|item| item.as_str() == Some(**service)))
+                .map(|service| (*service).to_owned())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+/// The entries of an object whose key is a known service and whose value is
+/// a known reason, in service order.
+fn lenient_unavailable<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<(String, String)>, D::Error> {
+    let serde_json::Value::Object(map) = serde_json::Value::deserialize(d)? else {
+        return Ok(Vec::new());
+    };
+    Ok(LISTENING_SERVICES
+        .iter()
+        .filter_map(|service| {
+            let reason = map.get(*service)?.as_str()?;
+            UNAVAILABLE_REASONS
+                .contains(&reason)
+                .then(|| ((*service).to_owned(), reason.to_owned()))
+        })
+        .collect())
+}
+
 /// The items of a JSON array; anything else is empty.
 fn lenient_array<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -955,6 +1042,17 @@ mod tests {
             Some(PluginMessage::Listening {
                 account: "o1.t1".into(),
                 username: Some("ada@contoso.com".into()),
+                services: None,
+                unavailable: Vec::new(),
+            })
+        );
+        assert_eq!(
+            PluginMessage::parse(&fixture("listening_services")),
+            Some(PluginMessage::Listening {
+                account: "o1.t1".into(),
+                username: Some("ada@contoso.com".into()),
+                services: Some(vec!["calls".into()]),
+                unavailable: vec![("typing".into(), "network".into())],
             })
         );
         assert_eq!(
@@ -1083,7 +1181,45 @@ mod tests {
             PluginMessage::parse(r#"{"v":1,"type":"listening","account":"o.t","username":4}"#),
             Some(PluginMessage::Listening {
                 account: "o.t".into(),
-                username: None
+                username: None,
+                services: None,
+                unavailable: Vec::new(),
+            })
+        );
+        assert_eq!(
+            PluginMessage::parse(
+                r#"{"v":1,"type":"listening","account":"o.t","services":["calls","fax",3,"typing"],"unavailable":{"typing":"bad","calls":"host","fax":"network"}}"#
+            ),
+            Some(PluginMessage::Listening {
+                account: "o.t".into(),
+                username: None,
+                services: Some(vec!["calls".into(), "typing".into()]),
+                unavailable: vec![("calls".into(), "host".into())],
+            })
+        );
+        let repeated = format!(
+            r#"{{"v":1,"type":"listening","account":"o.t","services":[{}"typing","calls"]}}"#,
+            r#""calls","#.repeat(500)
+        );
+        assert_eq!(
+            PluginMessage::parse(&repeated),
+            Some(PluginMessage::Listening {
+                account: "o.t".into(),
+                username: None,
+                services: Some(vec!["calls".into(), "typing".into()]),
+                unavailable: Vec::new(),
+            }),
+            "repeats collapse to each service once"
+        );
+        assert_eq!(
+            PluginMessage::parse(
+                r#"{"v":1,"type":"listening","account":"o.t","services":"calls","unavailable":[1]}"#
+            ),
+            Some(PluginMessage::Listening {
+                account: "o.t".into(),
+                username: None,
+                services: None,
+                unavailable: Vec::new(),
             })
         );
         assert_eq!(
@@ -1103,6 +1239,79 @@ mod tests {
             PluginMessage::parse(r#"{"v":1,"type":"listening","account":5}"#),
             None
         );
+    }
+
+    #[test]
+    fn typing_fixtures_parse_and_serialize() {
+        assert_eq!(
+            PluginMessage::parse(&fixture("typing")),
+            Some(PluginMessage::Typing {
+                account: "o1.t1".into(),
+                conversation: "19:a_b@unq.gbl.spaces".into(),
+                sender: "o2".into(),
+                state: "start".into(),
+            })
+        );
+        let mine = HostMessage::MyTyping {
+            account: "o1.t1".into(),
+            conversation: "19:a_b@unq.gbl.spaces".into(),
+            state: "start".into(),
+        };
+        assert_eq!(value(&mine.to_line()), value(&fixture("my_typing")));
+    }
+
+    #[test]
+    fn typing_ready_fixture_parses() {
+        use super::super::registry::{Capability, Need, needs, offered};
+        let Some(PluginMessage::Ready {
+            capabilities,
+            needs: raw_needs,
+            options,
+            ..
+        }) = PluginMessage::parse(&fixture("ready_typing"))
+        else {
+            panic!("ready");
+        };
+        assert_eq!(
+            offered(&capabilities),
+            [Capability::CallAlerts, Capability::TypingIndicators]
+        );
+        assert_eq!(needs(&raw_needs), [Need::Accounts, Need::Typing]);
+        let cleaned = clean_options(options);
+        let ids: Vec<&str> = cleaned.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, ["show_typing", "send_typing"]);
+        assert!(
+            cleaned
+                .iter()
+                .all(|o| o.section.as_deref() == Some("Typing indicators"))
+        );
+    }
+
+    #[test]
+    fn conversation_and_sender_ids_are_checked() {
+        assert!(chat_conversation_id("19:a_b@unq.gbl.spaces").is_some());
+        assert!(chat_conversation_id("19:abc@thread.v2").is_some());
+        let long = format!("19:{}@x", "a".repeat(254));
+        for bad in [
+            "",
+            "19:abc",
+            "20:a@b",
+            "a@b",
+            "19:a b@c",
+            "19:a/b@c",
+            "19:a\n@c",
+            "19:a@c?x=1",
+            "19:\u{e9}@c",
+            long.as_str(),
+        ] {
+            assert_eq!(chat_conversation_id(bad), None, "{bad:?}");
+        }
+        assert!(typing_sender_id("8c1e-42ab").is_some());
+        let too_long = "a".repeat(65);
+        for bad in ["", "xyz", "a b", "a\n", "o2'", too_long.as_str()] {
+            assert_eq!(typing_sender_id(bad), None, "{bad:?}");
+        }
+        assert!(typing_sender_id(&"a".repeat(64)).is_some());
     }
 
     #[test]

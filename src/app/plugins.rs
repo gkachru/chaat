@@ -11,7 +11,7 @@ use super::App;
 use super::PushPluginState;
 use crate::backend::ServiceCommand;
 use crate::model::{PluginAction, PluginSignIn, SettingsPage, ToastKind};
-use crate::plugin::event::PluginEvent;
+use crate::plugin::event::{AccountServices, PluginEvent};
 use crate::plugin::options;
 use crate::plugin::presence;
 use crate::plugin::protocol::{
@@ -99,6 +99,8 @@ pub struct PluginState {
     pub sign_in: Vec<PluginSignIn>,
     /// Accounts (`oid.tid`) it said it listens for.
     pub listening: Vec<String>,
+    /// What it says it provides for each account in `listening`, by account.
+    pub listening_services: BTreeMap<String, AccountServices>,
     /// The last notice about it (why it stopped), for the status line.
     pub message: Option<String>,
     /// Needs its current `ready` declared that the person has neither allowed
@@ -126,6 +128,7 @@ impl PluginState {
         self.sign_in.clear();
         self.asked.clear();
         self.listening.clear();
+        self.listening_services.clear();
         self.sent_presence = None;
         self.statuses.clear();
         self.action_started.clear();
@@ -179,7 +182,7 @@ impl App {
 
     /// The need a message to a plugin depends on. Accounts need `accounts`,
     /// presence `presence`, a non-empty channel list `push` and an agent event
-    /// `messages`. Everything else carries nothing the person has to allow
+    /// `messages`, the person typing `typing`. Everything else carries nothing the person has to allow
     /// (an empty channel list tells the plugin to accept nothing, a result
     /// answers the plugin's own request) and is never held back.
     fn message_need(message: &HostMessage) -> Option<Need> {
@@ -188,6 +191,7 @@ impl App {
             HostMessage::Presence { .. } => Some(Need::Presence),
             HostMessage::PushChannels { channels } if !channels.is_empty() => Some(Need::Push),
             HostMessage::AgentEvent { .. } => Some(Need::Messages),
+            HostMessage::MyTyping { .. } => Some(Need::Typing),
             _ => None,
         }
     }
@@ -464,6 +468,7 @@ impl App {
                 .asked
                 .retain(|asked| asked.as_deref().is_none_or(known));
             state.listening.retain(|id| known(id));
+            state.listening_services.retain(|id, _| known(id));
         }
         let ids: Vec<String> = self
             .settings
@@ -706,6 +711,7 @@ impl App {
                 state.running = running;
                 if !running {
                     state.stopped();
+                    self.clear_typing();
                     self.push_plugin_stopped(&id);
                 }
                 self.prune_agent_proposals();
@@ -727,6 +733,9 @@ impl App {
                 let username = self.plugin_username(account.as_deref());
                 let state = self.plugins.entry(id.clone()).or_default();
                 state.listening.retain(|a| Some(a) != account.as_ref());
+                if let Some(account) = &account {
+                    state.listening_services.remove(account);
+                }
                 // Bring Chaat forward for an account's first code only; later
                 // codes (an expired or declined one) update the panel quietly.
                 if !state.asked.contains(&account) {
@@ -765,14 +774,15 @@ impl App {
                 };
                 self.plugin_toast(&id, ToastKind::Info, None, text);
             }
-            PluginEvent::Listening { account } => {
+            PluginEvent::Listening { account, services } => {
                 if !self.plugin_counts(&id) || !self.plugin_account_counts(Some(&account)) {
                     return;
                 }
                 let state = self.plugins.entry(id).or_default();
                 if !state.listening.contains(&account) {
-                    state.listening.push(account);
+                    state.listening.push(account.clone());
                 }
+                state.listening_services.insert(account, services);
             }
             PluginEvent::Error { account, message } => {
                 if !self.plugin_counts(&id) || !self.plugin_account_counts(account.as_deref()) {
@@ -781,10 +791,17 @@ impl App {
                 if let Some(account) = &account {
                     let state = self.plugins.entry(id.clone()).or_default();
                     state.listening.retain(|a| a != account);
+                    state.listening_services.remove(account);
                 }
                 let user = self.plugin_username(account.as_deref());
                 self.plugin_toast(&id, ToastKind::Error, user, message);
             }
+            PluginEvent::Typing {
+                account,
+                conversation,
+                sender,
+                start,
+            } => self.on_plugin_typing(&id, &account, &conversation, &sender, start),
             PluginEvent::IncomingCall(alert) => {
                 if self.call_alerts_owner().as_deref() == Some(id.as_str())
                     && self.plugin_account_counts(alert.account.as_deref())
@@ -1457,6 +1474,7 @@ fn need_short_words(need: &str) -> &'static str {
         "presence" => "your presence",
         registry::PUSH => "your update notifications",
         "messages" => "messages",
+        "typing" => "your typing",
         _ => "something new",
     }
 }
@@ -1476,6 +1494,9 @@ impl App {
         }
         if self.call_alerts_owner().as_deref() == Some(id) {
             provides.push(Capability::CallAlerts);
+        }
+        if self.owner_of(Capability::TypingIndicators).as_deref() == Some(id) {
+            provides.push(Capability::TypingIndicators);
         }
         provides
     }
@@ -1529,6 +1550,15 @@ impl App {
                 }
                 (Capability::Push, None) => {
                     "Push updates stop until you turn it back on or set a relay address.".to_owned()
+                }
+                (Capability::TypingIndicators, Some(other)) => {
+                    format!(
+                        "{} provides typing indicators instead.",
+                        self.quoted_plugin_name(&other)
+                    )
+                }
+                (Capability::TypingIndicators, None) => {
+                    "Chaat stops showing typing indicators from this plugin.".to_owned()
                 }
                 (_, Some(other)) => {
                     format!(
