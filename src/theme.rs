@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Vec2};
 use fastframe_fonts::Weight;
 
+use crate::files::Look;
 use crate::settings::ThemeChoice;
 
 mod lazy_fonts;
@@ -72,6 +73,13 @@ fastframe_icons::icons! {
         User => lucide "user",
         Offline => "wifi-off",
         File => "file-text",
+        FileSpreadsheet => "file-spreadsheet",
+        FilePresentation => "presentation",
+        FileImage => "file-image",
+        FileVideo => "file-video",
+        FileAudio => "file-music",
+        FileArchive => "file-archive",
+        FileCode => "file-code",
         Folder => "folder",
         UserPlus => "user-plus",
         UserMinus => "user-minus",
@@ -117,6 +125,20 @@ impl Icon {
             "graduation-cap" => Icon::GraduationCap,
             _ => return None,
         })
+    }
+
+    /// The icon for a file of this look.
+    pub fn for_file(look: Look) -> Icon {
+        match look {
+            Look::Document | Look::Pdf | Look::Other => Icon::File,
+            Look::Spreadsheet => Icon::FileSpreadsheet,
+            Look::Presentation => Icon::FilePresentation,
+            Look::Image => Icon::FileImage,
+            Look::Video => Icon::FileVideo,
+            Look::Audio => Icon::FileAudio,
+            Look::Archive => Icon::FileArchive,
+            Look::Code => Icon::FileCode,
+        }
     }
 }
 
@@ -240,6 +262,25 @@ impl Palette {
         } else {
             (self.secondary, self.dim)
         }
+    }
+
+    /// The colour of a file's icon: the usual one for its type (PDF red,
+    /// documents blue, spreadsheets green, presentations orange), kept at
+    /// 3:1 on `surface` so shared palettes stay readable.
+    pub fn file(&self, look: Look) -> Color32 {
+        let (dark, light) = match look {
+            Look::Pdf => ((0xe5, 0x53, 0x4b), (0xc8, 0x31, 0x2a)),
+            Look::Document => ((0x5b, 0x9c, 0xf0), (0x1f, 0x63, 0xc6)),
+            Look::Spreadsheet => ((0x4c, 0xc3, 0x6e), (0x1f, 0x8f, 0x4c)),
+            Look::Presentation => ((0xf0, 0x88, 0x3e), (0xc4, 0x56, 0x1a)),
+            Look::Image => ((0x3f, 0xbf, 0xb0), (0x0f, 0x8a, 0x7e)),
+            Look::Video => ((0xa7, 0x7b, 0xf3), (0x7a, 0x45, 0xd6)),
+            Look::Audio => ((0xe8, 0x6a, 0xa8), (0xb8, 0x32, 0x7a)),
+            Look::Archive => ((0xe3, 0xb3, 0x41), (0x9a, 0x6a, 0x0c)),
+            Look::Code | Look::Other => return self.secondary,
+        };
+        let (r, g, b) = if self.dark { dark } else { light };
+        self.readable(Color32::from_rgb(r, g, b), self.surface, 3.0)
     }
 
     pub fn presence(&self, availability: crate::model::Availability) -> Color32 {
@@ -573,6 +614,38 @@ mod tests {
             dark.secondary
         );
         assert_eq!(dark.row_text(false), (dark.secondary, dark.dim));
+    }
+
+    /// File icons keep their type colour where it reads, and reach 3:1 on
+    /// `surface` (or the palette's text) in every palette.
+    #[test]
+    fn file_icons_read_in_every_palette() {
+        let looks = [
+            Look::Document,
+            Look::Pdf,
+            Look::Spreadsheet,
+            Look::Presentation,
+            Look::Image,
+            Look::Video,
+            Look::Audio,
+            Look::Archive,
+        ];
+        let palettes = [Palette::dark(), Palette::light()]
+            .into_iter()
+            .chain(presets().into_iter().map(|t| t.palette));
+        for p in palettes {
+            for look in looks {
+                let color = p.file(look);
+                assert!(
+                    contrast(color, p.surface) >= 3.0 || color == p.text,
+                    "{look:?}"
+                );
+            }
+        }
+        let p = Palette::dark();
+        assert_eq!(p.file(Look::Pdf), Color32::from_rgb(0xe5, 0x53, 0x4b));
+        assert_ne!(p.file(Look::Spreadsheet), p.file(Look::Document));
+        assert_eq!(p.file(Look::Code), p.secondary);
     }
 
     /// Every shared palette's grey text reads on its selected row, or is as

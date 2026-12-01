@@ -275,14 +275,37 @@ pub fn show(app: &mut App, ui: &mut Ui, conversation: &ConversationId) {
     app.actions.extend(actions);
 }
 
+/// How many messages after `seen` (the last one shown at the end) came from
+/// someone else; 0 when `seen` is unknown or no longer loaded.
+pub fn unseen(messages: &[crate::model::Message], seen: Option<&str>, me: &str) -> usize {
+    let Some(at) = seen.and_then(|id| messages.iter().position(|m| m.id == id)) else {
+        return 0;
+    };
+    messages[at + 1..]
+        .iter()
+        .filter(|m| !m.system && !m.deleted && !m.is_from(me))
+        .count()
+}
+
+/// The badge text for `count` new messages.
+fn count_badge(count: usize) -> String {
+    if count > 99 {
+        "99+".into()
+    } else {
+        count.to_string()
+    }
+}
+
 /// The round "Jump to latest" button, floating at the bottom right of the
-/// history's `view` when it is scrolled well up. Pushes `JumpToLatest`.
+/// history's `view` when it is scrolled well up, with a badge counting
+/// `new` messages from others. Pushes `JumpToLatest`.
 pub fn jump_button(
     ui: &Ui,
     palette: &Palette,
     conversation: &ConversationId,
     view: egui::Rect,
     visible: bool,
+    new: usize,
     actions: &mut Vec<Action>,
 ) {
     if !visible {
@@ -294,8 +317,13 @@ pub fn jump_button(
         .fixed_pos(view.right_bottom() - vec2(SIZE + 20.0, SIZE + 16.0))
         .show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(vec2(SIZE, SIZE), Sense::click());
+            let hint = match new {
+                0 => "Jump to latest".to_owned(),
+                1 => "Jump to latest (1 new message)".to_owned(),
+                n => format!("Jump to latest ({n} new messages)"),
+            };
             let response = response
-                .on_hover_text("Jump to latest")
+                .on_hover_text(hint)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let fill = if response.hovered() {
                 palette.surface_hover
@@ -321,6 +349,21 @@ pub fn jump_button(
                 ui,
                 egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0)),
             );
+            if new > 0 {
+                let galley = ui.ctx().fonts_mut(|f| {
+                    f.layout_no_wrap(count_badge(new), theme::semibold(11.0), palette.on_accent)
+                });
+                let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
+                let badge =
+                    egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top()), size);
+                ui.painter()
+                    .rect_filled(badge, CornerRadius::same(9), palette.accent);
+                ui.painter().galley(
+                    badge.center() - galley.size() / 2.0,
+                    galley,
+                    palette.on_accent,
+                );
+            }
             widgets::on_click(&response, actions, Action::JumpToLatest);
         });
 }
@@ -328,6 +371,29 @@ pub fn jump_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unseen_counts_others_messages_after_the_last_seen() {
+        let message = |id: &str, author: &str, system: bool| crate::model::Message {
+            id: id.into(),
+            author_id: Some(author.into()),
+            system,
+            ..Default::default()
+        };
+        let messages = [
+            message("a", "them", false),
+            message("b", "them", false),
+            message("c", "me", false),
+            message("d", "them", true),
+            message("e", "them", false),
+        ];
+        assert_eq!(unseen(&messages, Some("a"), "me"), 2, "b and e");
+        assert_eq!(unseen(&messages, Some("e"), "me"), 0);
+        assert_eq!(unseen(&messages, None, "me"), 0);
+        assert_eq!(unseen(&messages, Some("gone"), "me"), 0);
+        assert_eq!(count_badge(7), "7");
+        assert_eq!(count_badge(120), "99+");
+    }
 
     #[test]
     fn count_label_says_where_you_are() {

@@ -746,6 +746,60 @@ fn cached_image_shapes<'a>(h: &'a Harness, uri: &str) -> Vec<&'a egui::epaint::R
         .collect()
 }
 
+/// An image that arrives while its placeholder is in view fades in, then
+/// stays fully opaque; one already loaded shows at once.
+#[test]
+fn an_arriving_image_fades_in_once() {
+    let mut h = themed(&ThemeChoice::Dark, 1280.0);
+    let chat = h.app.open.clone().unwrap();
+    let url = "https://graph.microsoft.com/v1.0/chats/fixture/messages/1/hostedContents/9/$value";
+    let message = h
+        .app
+        .conversations
+        .get_mut(&chat)
+        .unwrap()
+        .messages
+        .last_mut()
+        .unwrap();
+    message.body = chaat::html::parse(&format!(
+        "<img src=\"{url}\" alt=\"Bild\" width=\"120\" height=\"80\">"
+    ));
+    h.frames(3);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(120, 80, image::Rgb([0, 128, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    h.app.handle(
+        chaat::backend::AccountEvent::Media {
+            url: url.into(),
+            bytes: Some(bytes.into_inner()),
+        },
+        &h.ctx,
+    );
+    let chaat::app::Image::Ready(uri) = h.app.media[url].clone() else {
+        panic!("fixture image is registered");
+    };
+    let alpha = |h: &Harness| {
+        cached_image_shapes(h, &uri)
+            .first()
+            .map(|rect| rect.fill.a())
+    };
+    // Decoding runs off the interface thread: wait for the first frame that
+    // paints the picture.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let first = loop {
+        h.frames(1);
+        if let Some(a) = alpha(&h) {
+            break a;
+        }
+        assert!(std::time::Instant::now() < deadline, "never painted");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    assert!(first < 255, "it starts faded: alpha {first}");
+    h.frames(30);
+    assert_eq!(alpha(&h), Some(255), "fully shown after the fade");
+}
+
 #[test]
 fn clicking_received_images_opens_the_shared_viewer_at_their_original_size() {
     for width in [720.0, 1280.0] {
@@ -1295,6 +1349,47 @@ fn resizing_keeps_the_visible_row_when_scrolled_up() {
         h.size.x = width as f32;
         h.frames(1);
     }
+    h.frames(5);
+    let after = h.app.conversations[&chat].history_anchor.clone().unwrap();
+    assert_eq!(before.0, after.0, "the same message stays first in view");
+    assert!(
+        (before.1 - after.1).abs() < 2.0,
+        "at the same place: before {before:?}, after {after:?}"
+    );
+}
+
+/// A row above the view that grows (an image arriving, an edit) must not
+/// push the rows being read down.
+#[test]
+fn a_row_growing_above_the_view_keeps_the_visible_row_still() {
+    let mut h = Harness::new();
+    let chat = h.app.open.clone().unwrap();
+    let now = chaat::time::now();
+    h.app.conversations.get_mut(&chat).unwrap().messages = (0..80)
+        .map(|i| chaat::model::Message {
+            id: format!("grow-{i}"),
+            created: now - (80 - i) * 60_000,
+            body: chaat::html::RichText::plain("A short message."),
+            ..Default::default()
+        })
+        .collect();
+    h.frames(5);
+    h.frame_with(vec![
+        egui::Event::PointerMoved(egui::pos2(900.0, 300.0)),
+        egui::Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 900.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.frames(25);
+    let before = h.app.conversations[&chat].history_anchor.clone().unwrap();
+    let view = h.app.conversations.get_mut(&chat).unwrap();
+    let index = view.messages.iter().position(|m| m.id == before.0).unwrap();
+    assert!(index >= 3, "scrolled far enough up: {before:?}");
+    view.messages[index - 2].body =
+        chaat::html::RichText::plain(&"Edited to be much longer. ".repeat(10).replace(". ", ".\n"));
     h.frames(5);
     let after = h.app.conversations[&chat].history_anchor.clone().unwrap();
     assert_eq!(before.0, after.0, "the same message stays first in view");
@@ -1988,6 +2083,39 @@ fn a_long_file_name_does_not_widen_the_history() {
             "own bubbles stay inside the window: {bubble:?}"
         );
     }
+    // The type shows under the name, and the icon sits in the middle of the
+    // two lines rather than against the top.
+    let shapes = painted_shapes(&h);
+    let text_rect = |wanted: &dyn Fn(&str) -> bool| {
+        shapes.iter().find_map(|shape| match shape {
+            egui::epaint::Shape::Text(text) if wanted(&text.galley.job.text) => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+    };
+    let kind = text_rect(&|t| t == "Video · MP4").expect("the type is painted");
+    let name = text_rect(&|t| t.starts_with("a-very-long-recording")).expect("the name");
+    assert!(kind.top() >= name.bottom(), "type under the name");
+    let icon = shapes
+        .iter()
+        .find_map(|shape| match shape {
+            egui::epaint::Shape::Rect(r)
+                if r.fill_texture_id() != egui::TextureId::default()
+                    && (r.rect.width() - 24.0).abs() < 0.5
+                    && r.rect.right() <= name.left()
+                    && r.rect.right() > name.left() - 20.0 =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("the file icon left of the name");
+    let middle = (name.top() + kind.bottom()) / 2.0;
+    assert!(
+        (icon.center().y - middle).abs() < 3.0,
+        "icon {icon:?} centred on the lines {name:?} {kind:?}"
+    );
 }
 
 #[test]
@@ -6986,6 +7114,31 @@ fn jump_to_latest_shows_when_scrolled_up_and_returns_to_the_end() {
                 _ => None,
             })
             .unwrap();
+        let badge = |h: &Harness| {
+            painted_shapes(h).into_iter().find_map(|shape| match shape {
+                egui::epaint::Shape::Text(text)
+                    if (text.pos - button).length() < 30.0 && !text.galley.job.text.is_empty() =>
+                {
+                    Some(text.galley.job.text.clone())
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(badge(h), None, "no badge before anything new arrives");
+        // Two messages from someone else arrive while scrolled up.
+        let entry = h.app.conversations.get_mut(&chat).unwrap();
+        for i in 0..2 {
+            let mut m = template.clone();
+            m.id = format!("fresh-{i}");
+            m.author_id = Some("someone-else".into());
+            m.system = false;
+            m.created = chaat::time::now() + i;
+            entry.messages.push(m);
+        }
+        entry.layout.invalidate();
+        h.frames(5);
+        assert_eq!(badge(h).as_deref(), Some("2"), "counts what arrived");
+
         h.click(button);
         h.frames(10);
         assert_eq!(jump_buttons(h), 0, "back at the end, the button is gone");
@@ -7033,6 +7186,14 @@ fn opening_a_pinned_message_in_the_open_chat_scrolls_to_it_and_keeps_focus() {
         );
         h.frames(40);
         assert_eq!(jump_buttons(h), 1, "scrolled up to the pinned message");
+        let highlighted = |h: &Harness| {
+            painted_shapes(h).into_iter().any(|shape| {
+                matches!(shape, egui::epaint::Shape::Rect(r) if r.fill == h.app.palette.highlight)
+            })
+        };
+        assert!(highlighted(h), "still highlighted long enough to notice");
+        h.frames(150);
+        assert!(!highlighted(h), "the highlight is gone after 2 s");
     });
 }
 

@@ -217,7 +217,7 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.0;
-                                            theme::icon(ui, Icon::File, 14.0, palette.accent);
+                                            ui.add(widgets::file_icon(&palette, &name, 14.0));
                                             ui.label(
                                                 egui::RichText::new(crate::html::truncate(
                                                     &name, 32,

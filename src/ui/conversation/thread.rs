@@ -18,18 +18,7 @@ pub(super) fn thread_card(
     let width = ui.available_width();
     if root.system {
         let width = ui.available_width();
-        return message_row(
-            ui,
-            app,
-            conversation,
-            root,
-            me,
-            false,
-            false,
-            width,
-            actions,
-        )
-        .0;
+        return message_row(ui, app, conversation, root, me, false, 0.0, width, actions).0;
     }
     ui.add_space(6.0);
     let response = Frame::new()
@@ -69,7 +58,8 @@ pub(super) fn thread_card(
                             egui::RichText::new(stamp(root.created, now))
                                 .font(theme::regular(12.0))
                                 .color(palette.dim),
-                        );
+                        )
+                        .on_hover_text(crate::time::full_label(root.created));
                         if root.importance_high {
                             ui.label(
                                 egui::RichText::new("IMPORTANT")
@@ -158,7 +148,8 @@ pub(super) fn thread_card(
                                     egui::RichText::new(crate::time::clock(reply.created))
                                         .font(theme::regular(11.0))
                                         .color(palette.dim),
-                                );
+                                )
+                                .on_hover_text(crate::time::full_label(reply.created));
                             });
                             body(ui, app, conversation, reply, content, actions);
                             if !reply.reactions.is_empty() {

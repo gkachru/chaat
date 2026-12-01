@@ -91,6 +91,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
     let scroll_to_end = app.scroll_to_end > 0;
     app.scroll_to_end = app.scroll_to_end.saturating_sub(1);
 
+    let ticks = super::message::shows_ticks(app, conversation);
     egui::CentralPanel::no_frame().show(ui, |ui| {
         let Some(view) = app.conversations.get_mut(conversation) else {
             return;
@@ -126,7 +127,9 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                 Frame::new()
                     .inner_margin(Margin {
                         left: 16,
-                        right: 20,
+                        // Read ticks take part of this margin's place,
+                        // clear of the scroll bar (14 points when pointed at).
+                        right: if ticks { 14 } else { 20 },
                         top: 12,
                         bottom: 12,
                     })
@@ -144,6 +147,17 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                         {
                             restore = previous_anchor.clone();
                         }
+                        // Where the first visible row sits in the content,
+                        // independent of scrolling: when it moves, rows
+                        // above it changed height.
+                        let content_top = ui.cursor().top();
+                        let anchor_y_id =
+                            egui::Id::new(("chaat-history-anchor-y", conversation.key()));
+                        let previous_y: Option<(String, f32)> =
+                            ui.ctx().data(|d| d.get_temp(anchor_y_id));
+                        let mut anchor_y: Option<(String, f32)> = None;
+                        // Where last frame's first visible row is now.
+                        let mut moved_y: Option<f32> = None;
                         if more {
                             ui.vertical_centered(|ui| {
                                 let response = widgets::secondary_button(
@@ -218,7 +232,6 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                     day_divider(ui, app_ro, message.created, now);
                                 }
                                 let top = ui.cursor().top();
-                                let target = target_index == Some(index);
                                 // The divider is part of the row's measured
                                 // height, and starts a new group.
                                 let grouped = if divider == Some(index) {
@@ -253,7 +266,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                         message,
                                         &me,
                                         grouped,
-                                        target,
+                                        super::message::flash_strength(ui.ctx(), &message.id),
                                         width,
                                         &mut actions,
                                     );
@@ -263,6 +276,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                 heights.insert(message.id.clone(), measured);
                                 layout.measure(index, measured);
                                 if jump.as_deref() == Some(message.id.as_str()) {
+                                    super::message::start_flash(ui.ctx(), &message.id);
                                     ui.scroll_to_rect(rect, Some(Align::Center));
                                 }
                                 if let Some((id, offset)) = &restore
@@ -279,11 +293,20 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                         egui::style::ScrollAnimation::none(),
                                     );
                                 }
+                                // Only while it is still in view: after a
+                                // jump elsewhere it no longer matters.
+                                if previous_y.as_ref().is_some_and(|(id, _)| id == &message.id)
+                                    && rect.bottom() >= clip.top()
+                                    && rect.top() <= clip.bottom()
+                                {
+                                    moved_y = Some(rect.top() - content_top);
+                                }
                                 if anchor.is_none()
                                     && rect.bottom() >= clip.top()
                                     && rect.top() <= clip.bottom()
                                 {
                                     anchor = Some((message.id.clone(), rect.top() - clip.top()));
+                                    anchor_y = Some((message.id.clone(), rect.top() - content_top));
                                 }
                                 if !message.system && !message.deleted {
                                     // The toolbar, and its menu while open,
@@ -324,6 +347,42 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                             ui.add_space(remaining);
                         }
                         ui.add_space(4.0);
+                        // A row above the view grew or shrank (an image
+                        // arrived, a message was edited, the earlier-messages
+                        // button went): scroll by the same amount so the
+                        // rows being read stay still. At the end, egui keeps
+                        // the end instead.
+                        // A jump scrolls with an animation (up to 0.3 s);
+                        // correcting during it would stop it short.
+                        let jumped_id = egui::Id::new(("chaat-history-jumped", conversation.key()));
+                        let time = ui.input(|i| i.time);
+                        if jump.is_some() {
+                            ui.ctx().data_mut(|d| d.insert_temp(jumped_id, time));
+                        }
+                        let settling = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<f64>(jumped_id))
+                            .is_some_and(|at| time - at < 0.5);
+                        if let (Some((_, y0)), Some(y1)) = (&previous_y, moved_y)
+                            && (y1 - y0).abs() > 0.5
+                            && restore.is_none()
+                            && jump.is_none()
+                            && !settling
+                            && !at_end
+                            && !scroll_to_end
+                        {
+                            ui.scroll_with_delta_animation(
+                                vec2(0.0, y0 - y1),
+                                egui::style::ScrollAnimation::none(),
+                            );
+                        }
+                        ui.ctx().data_mut(|d| {
+                            if let Some(value) = anchor_y {
+                                d.insert_temp(anchor_y_id, value);
+                            } else {
+                                d.remove::<(String, f32)>(anchor_y_id);
+                            }
+                        });
                         // The bar waits until the pointer rests on a
                         // message, so scrolling past bubbles shows nothing.
                         // A bar already showing stays.
@@ -416,12 +475,25 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             output.state.offset.y,
             output.inner_rect.height(),
         );
+        // Messages from others that arrived since the view left the end.
+        let seen_id = egui::Id::new(("chaat-history-seen", conversation.key()));
+        let new = if at_end {
+            if let Some(last) = messages.last() {
+                let last = last.id.clone();
+                ui.ctx().data_mut(|d| d.insert_temp(seen_id, last));
+            }
+            0
+        } else {
+            let seen: Option<String> = ui.ctx().data(|d| d.get_temp(seen_id));
+            find::unseen(&messages, seen.as_deref(), &me)
+        };
         find::jump_button(
             ui,
             &palette,
             conversation,
             output.inner_rect,
-            far,
+            far || new > 0,
+            new,
             &mut actions,
         );
         if let Some(view) = app.conversations.get_mut(conversation) {

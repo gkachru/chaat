@@ -34,18 +34,15 @@ impl Kind {
 
     /// The kind of a file name, by its last extension, case-insensitive.
     pub fn of(name: &str) -> Kind {
-        let Some(ext) = raw_extension(name) else {
-            return Kind::Other;
-        };
-        match ext.to_ascii_lowercase().as_str() {
-            "doc" | "docx" | "odt" | "rtf" | "txt" | "md" => Kind::Document,
-            "pdf" => Kind::Pdf,
-            "xls" | "xlsx" | "xlsm" | "csv" | "ods" => Kind::Spreadsheet,
-            "ppt" | "pptx" | "odp" | "key" => Kind::Presentation,
-            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "heic" | "svg" => Kind::Image,
-            "mp4" | "mov" | "avi" | "mkv" | "webm" | "mp3" | "wav" | "m4a" => Kind::Media,
-            "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" => Kind::Archive,
-            _ => Kind::Other,
+        match Look::of(name) {
+            Look::Document => Kind::Document,
+            Look::Pdf => Kind::Pdf,
+            Look::Spreadsheet => Kind::Spreadsheet,
+            Look::Presentation => Kind::Presentation,
+            Look::Image => Kind::Image,
+            Look::Video | Look::Audio => Kind::Media,
+            Look::Archive => Kind::Archive,
+            Look::Code | Look::Other => Kind::Other,
         }
     }
 
@@ -80,6 +77,78 @@ impl Kind {
 
 /// The text after the last dot, when there is a name before it and something
 /// after it ("README", ".bashrc" and "a." have none).
+/// How a file looks wherever it is drawn (message chips, the composer, the
+/// Files section): a finer split than [`Kind`], which drives the filters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Document,
+    Pdf,
+    Spreadsheet,
+    Presentation,
+    Image,
+    Video,
+    Audio,
+    Archive,
+    Code,
+    Other,
+}
+
+impl Look {
+    /// The look of a file name, by its last extension, case-insensitive.
+    pub fn of(name: &str) -> Look {
+        let Some(ext) = raw_extension(name) else {
+            return Look::Other;
+        };
+        match ext.to_ascii_lowercase().as_str() {
+            "doc" | "docx" | "docm" | "dot" | "dotx" | "odt" | "rtf" | "txt" | "md" | "pages" => {
+                Look::Document
+            }
+            "pdf" => Look::Pdf,
+            "xls" | "xlsx" | "xlsm" | "xlsb" | "csv" | "tsv" | "ods" | "numbers" => {
+                Look::Spreadsheet
+            }
+            "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "odp" | "key" => Look::Presentation,
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "heic" | "svg" | "tif" | "tiff" => {
+                Look::Image
+            }
+            "mp4" | "mov" | "avi" | "mkv" | "webm" | "m4v" | "wmv" => Look::Video,
+            "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wma" => Look::Audio,
+            "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" => Look::Archive,
+            "rs" | "py" | "js" | "ts" | "jsx" | "tsx" | "json" | "html" | "htm" | "css" | "xml"
+            | "yml" | "yaml" | "toml" | "sh" | "ps1" | "bat" | "java" | "kt" | "swift" | "c"
+            | "h" | "cpp" | "hpp" | "cs" | "go" | "rb" | "php" | "sql" | "log" => Look::Code,
+            _ => Look::Other,
+        }
+    }
+}
+
+impl Look {
+    /// The type's name for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Document => "Document",
+            Look::Pdf => "PDF",
+            Look::Spreadsheet => "Spreadsheet",
+            Look::Presentation => "Presentation",
+            Look::Image => "Image",
+            Look::Video => "Video",
+            Look::Audio => "Audio",
+            Look::Archive => "Archive",
+            Look::Code => "Code",
+            Look::Other => "File",
+        }
+    }
+}
+
+/// The line under a file's name: `Spreadsheet · XLSX`, `PDF`, `File`.
+pub fn type_line(name: &str) -> String {
+    let label = Look::of(name).label();
+    match extension(name) {
+        Some(ext) if ext != label => format!("{label} · {ext}"),
+        _ => label.to_owned(),
+    }
+}
+
 fn raw_extension(name: &str) -> Option<&str> {
     let name = name.trim();
     let dot = name.rfind('.')?;
@@ -269,6 +338,33 @@ mod tests {
         ] {
             assert_eq!(Kind::of(name), kind, "{name}");
         }
+    }
+
+    #[test]
+    fn looks_split_media_and_code_but_kinds_do_not() {
+        for (name, look, kind) in [
+            ("Clip.MP4", Look::Video, Kind::Media),
+            ("memo.flac", Look::Audio, Kind::Media),
+            ("main.rs", Look::Code, Kind::Other),
+            ("Deck.pptx", Look::Presentation, Kind::Presentation),
+            ("Plan.docx", Look::Document, Kind::Document),
+            ("report.pdf", Look::Pdf, Kind::Pdf),
+            ("data.tsv", Look::Spreadsheet, Kind::Spreadsheet),
+            ("a.tar.xz", Look::Archive, Kind::Archive),
+            ("README", Look::Other, Kind::Other),
+        ] {
+            assert_eq!(Look::of(name), look, "{name}");
+            assert_eq!(Kind::of(name), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn type_lines_name_the_type_and_extension_once() {
+        assert_eq!(type_line("Q4 Budget.xlsx"), "Spreadsheet · XLSX");
+        assert_eq!(type_line("report.pdf"), "PDF");
+        assert_eq!(type_line("clip.mov"), "Video · MOV");
+        assert_eq!(type_line("README"), "File");
+        assert_eq!(type_line("data.bin"), "File · BIN");
     }
 
     #[test]

@@ -50,6 +50,18 @@ impl App {
         })
     }
 
+    /// Whether chat `chat_id` of the active account keeps a column for read
+    /// ticks: a receipts plugin is live for the account and it is a 1:1 or
+    /// group chat. Reserved before the plugin reports, so ticks arriving
+    /// later do not move the messages.
+    pub fn receipts_gutter(&self, chat_id: &str) -> bool {
+        self.receipts_live()
+            && self
+                .chats
+                .iter()
+                .any(|chat| chat.id == chat_id && is_receipts_chat(chat.kind))
+    }
+
     /// How a message of the person's created at `created` in chat `chat_id`
     /// of the active account has been read; `None` when the chat shows no
     /// receipts.
@@ -435,5 +447,16 @@ mod tests {
         assert!(app.read_state(CHAT, 1).is_some());
         app.clear_receipts();
         assert_eq!(app.read_state(CHAT, 1), None);
+    }
+
+    #[test]
+    fn the_tick_column_is_kept_before_any_read_time_arrives() {
+        let (mut app, _commands) = receipts_app(true);
+        assert_eq!(app.read_state(CHAT, 1), None, "nothing reported yet");
+        assert!(app.receipts_gutter(CHAT), "the column is kept already");
+        assert!(app.receipts_gutter(GROUP));
+        assert!(!app.receipts_gutter(MEETING), "meeting chats get no ticks");
+        app.plugins.get_mut("p").unwrap().running = false;
+        assert!(!app.receipts_gutter(CHAT), "no plugin, no column");
     }
 }

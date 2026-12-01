@@ -145,9 +145,12 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
 - Dense, calm, readable. Use the palette in `theme.rs`, the shared widgets in
   `ui/widgets.rs`, and the type scale (11, 12, 13, 14, 15, 18, 20, 24, 30
   points). Avoid new sizes; each one grows the glyph atlas.
-- The typing dots above the composer are the one allowed animation: they
-  repaint about 3 times a second, only while a typing line is visible and the
-  window is shown.
+- Three animations are allowed. The typing dots above the composer repaint
+  about 3 times a second, only while a typing line is visible and the window
+  is shown. An inline image that arrives while in view fades in once over
+  0.15 s (`rich::IMAGE_FADE`). A message jumped to (quote, pin, search)
+  flashes for 2 s (`message::FLASH_HOLD`, `FLASH_FADE`). Nothing else
+  animates.
 - New icons are 24 px Lucide outlines in white (`assets/icons/`), listed in
   the `icons!` table in `theme.rs`. Prefer fastframe's shared Lucide icons.
 - Check changes in both themes and at narrow and wide sizes, in

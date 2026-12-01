@@ -335,12 +335,10 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                 let meta = widgets::elided(ui, &detail, theme::regular(12.0), dim, text_width);
                 if ui.is_rect_visible(row.rect) {
                     widgets::glass_tile(ui.painter(), &palette, tile, row.hovered());
-                    tile_icon(Kind::of(&item.file.name))
-                        .image(palette.accent, 20.0)
-                        .paint_at(
-                            ui,
-                            egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(20.0)),
-                        );
+                    widgets::file_icon(&palette, &item.file.name, 20.0).paint_at(
+                        ui,
+                        egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(20.0)),
+                    );
                     if let Some(look) = looks.get(item.account) {
                         let size = 14.0;
                         let mark = egui::Rect::from_min_size(
@@ -410,7 +408,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let (tile, _) = ui.allocate_exact_size(egui::Vec2::splat(CARD_TILE), Sense::hover());
     widgets::glass_tile(ui.painter(), &palette, tile, false);
-    tile_icon(kind).image(palette.accent, 28.0).paint_at(
+    widgets::file_icon(&palette, &item.file.name, 28.0).paint_at(
         ui,
         egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(28.0)),
     );
@@ -499,9 +497,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     egui::pos2(inner.left() + 14.0, inner.center().y),
                     egui::Vec2::splat(14.0),
                 );
-                tile_icon(Kind::of(&other.file.name))
-                    .image(palette.accent, 14.0)
-                    .paint_at(ui, icon);
+                widgets::file_icon(&palette, &other.file.name, 14.0).paint_at(ui, icon);
                 let left = icon.right() + 8.0;
                 let text = format!(
                     "{} · {}",

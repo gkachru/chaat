@@ -714,6 +714,9 @@ fn table(
     });
 }
 
+/// How long an arriving image takes to fade in, in seconds.
+const IMAGE_FADE: f32 = 0.15;
+
 #[allow(clippy::too_many_arguments)]
 fn image(
     ui: &mut Ui,
@@ -733,18 +736,40 @@ fn image(
     };
     let scale = (max.x / natural.x).min(max.y / natural.y).min(1.0);
     let size = natural * scale;
-    match app.media.get(src) {
+    let state = app.media.get(src);
+    // An image whose picture becomes ready while in view fades in over its
+    // placeholder (0.15 s, repainting only while it runs); one already
+    // decoded when it first shows appears at once.
+    let fade = egui::Id::new(("chaat-image-fade", src));
+    match state {
         Some(Image::Ready(uri)) => {
+            let picture = egui::Image::new(uri.clone()).fit_to_exact_size(size);
+            let decoded = matches!(
+                picture.load_for_size(ui.ctx(), size),
+                Ok(egui::load::TexturePoll::Ready { .. })
+            );
+            let shown = ui.ctx().animate_bool_with_time(fade, decoded, IMAGE_FADE);
+            let backdrop = ui.painter().add(egui::Shape::Noop);
             let response = ui
                 .add(
-                    egui::Image::new(uri.clone())
-                        .fit_to_exact_size(size)
+                    picture
+                        .tint(egui::Color32::WHITE.gamma_multiply(shown))
                         .corner_radius(CornerRadius::same(6))
                         .sense(Sense::click())
                         .alt_text(alt.unwrap_or("Image")),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Open image preview");
+            if shown < 1.0 {
+                ui.painter().set(
+                    backdrop,
+                    egui::Shape::rect_filled(
+                        response.rect,
+                        CornerRadius::same(6),
+                        palette.surface_hover.gamma_multiply(1.0 - shown),
+                    ),
+                );
+            }
             super::widgets::hover_wash(ui, palette, &response, 6);
             if response.clicked() {
                 actions.push(Action::PreviewImage(uri.clone()));
@@ -764,6 +789,7 @@ fn image(
             }
         }
         state => {
+            ui.ctx().animate_bool_with_time(fade, false, IMAGE_FADE);
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);

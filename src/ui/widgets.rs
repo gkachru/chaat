@@ -6,6 +6,12 @@ use crate::app::{App, Image};
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
 
+/// A file's type icon, in its type's colour, from the name alone.
+pub fn file_icon(palette: &Palette, name: &str, size: f32) -> egui::Image<'static> {
+    let look = crate::files::Look::of(name);
+    Icon::for_file(look).image(palette.file(look), size)
+}
+
 /// A padded single-line field with identical placeholder and input metrics.
 pub fn text_field<'a>(text: &'a mut String, hint: &str, font: egui::FontId) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text)

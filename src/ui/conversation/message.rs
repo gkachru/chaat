@@ -7,6 +7,49 @@ use super::*;
 /// One chat message as a bubble: on the right for the person's own
 /// messages, on the left under the author's name and picture for everyone
 /// else's. Returns the row's rect and the bubble's.
+/// How long a message jumped to stays fully highlighted, then how long the
+/// highlight takes to fade, in seconds.
+const FLASH_HOLD: f64 = 0.8;
+const FLASH_FADE: f64 = 1.2;
+
+fn flash_id() -> egui::Id {
+    egui::Id::new("chaat-history-flash")
+}
+
+/// Highlights the message jumped to (a quote, a pin, a search result).
+pub(super) fn start_flash(ctx: &egui::Context, message: &str) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(flash_id(), (message.to_owned(), now)));
+}
+
+/// How strongly `message` is highlighted now, from 1 to 0. Repaints only
+/// while the highlight runs (2 s).
+pub(super) fn flash_strength(ctx: &egui::Context, message: &str) -> f32 {
+    let Some((id, at)) = ctx.data(|d| d.get_temp::<(String, f64)>(flash_id())) else {
+        return 0.0;
+    };
+    if id != message {
+        return 0.0;
+    }
+    let strength = flash_curve(ctx.input(|i| i.time) - at);
+    if strength > 0.0 {
+        ctx.request_repaint();
+    } else {
+        ctx.data_mut(|d| d.remove::<(String, f64)>(flash_id()));
+    }
+    strength
+}
+
+/// Full for `FLASH_HOLD`, then easing out to nothing over `FLASH_FADE`.
+fn flash_curve(elapsed: f64) -> f32 {
+    if elapsed < FLASH_HOLD {
+        1.0
+    } else {
+        let t = ((elapsed - FLASH_HOLD) / FLASH_FADE).clamp(0.0, 1.0);
+        (1.0 - t * t) as f32
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn message_row(
     ui: &mut egui::Ui,
@@ -15,7 +58,7 @@ pub(super) fn message_row(
     message: &Message,
     me: &str,
     grouped: bool,
-    highlighted: bool,
+    flash: f32,
     width: f32,
     actions: &mut Vec<Action>,
 ) -> (egui::Rect, egui::Rect) {
@@ -66,7 +109,7 @@ pub(super) fn message_row(
                 ui.vertical(|ui| {
                     ui.add_space(lift);
                     ui.add(egui::Label::new(galley))
-                        .on_hover_text(crate::time::day_label(message.created, crate::time::now()));
+                        .on_hover_text(crate::time::full_label(message.created));
                 });
                 if !call_back.is_empty() {
                     ui.add_space(CALL_BACK_GAP);
@@ -240,21 +283,27 @@ pub(super) fn message_row(
                 egui::Align2::LEFT_CENTER,
             )
         };
-        ui.painter().text(
+        let time = ui.painter().text(
             at,
             align,
             crate::time::clock(message.created),
             theme::regular(11.0),
             palette.dim,
         );
+        ui.interact(
+            time,
+            egui::Id::new(("chaat-time", &message.id)),
+            Sense::hover(),
+        )
+        .on_hover_text(crate::time::full_label(message.created));
     }
-    if highlighted {
+    if flash > 0.0 {
         ui.painter().set(
             behind,
             egui::Shape::rect_filled(
                 rect.expand2(vec2(8.0, 0.0)),
                 CornerRadius::same(6),
-                palette.highlight,
+                palette.highlight.gamma_multiply(flash),
             ),
         );
     }
@@ -265,12 +314,12 @@ pub(super) fn message_row(
 /// The size of the read tick beside the person's own messages.
 const TICK: f32 = 14.0;
 /// The gap between the tick and the bubble.
-const TICK_GAP: f32 = 6.0;
+const TICK_GAP: f32 = 4.0;
 
-/// Whether the person's messages in `conversation` get read ticks: a chat
-/// whose receipts the plugin reports.
-fn shows_ticks(app: &App, conversation: &ConversationId) -> bool {
-    matches!(conversation, ConversationId::Chat(chat) if app.read_state(chat, crate::model::Millis::MIN).is_some())
+/// Whether the person's messages in `conversation` keep a column for read
+/// ticks (see `App::receipts_gutter`).
+pub(super) fn shows_ticks(app: &App, conversation: &ConversationId) -> bool {
+    matches!(conversation, ConversationId::Chat(chat) if app.receipts_gutter(chat))
 }
 
 /// Draws how far others have read one of the person's messages, right of
@@ -364,7 +413,7 @@ fn header_line(
                 egui::Id::new(("chaat-time", &message.id)),
                 Sense::hover(),
             )
-            .on_hover_text(crate::time::day_label(message.created, crate::time::now()));
+            .on_hover_text(crate::time::full_label(message.created));
         }
         ui.painter().galley(at, galley, color);
         x += size.x + gap;
@@ -625,24 +674,42 @@ fn file_chip(
         .fill(palette.surface)
         .stroke(Stroke::new(1.0, palette.outline))
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(10, 7))
+        .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                theme::icon(ui, Icon::File, 18.0, palette.accent);
+            // Icon, name and link icon share the middle of a row as tall as
+            // the two text lines, so nothing sits against the top edge.
+            let row = vec2(ui.available_width(), 34.0);
+            let center = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, center, |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.add(widgets::file_icon(palette, &name, 24.0));
                 // A long name ends in "…" inside the bubble, keeping room
-                // for the link icon; it must not widen the history.
+                // for the link icon; it must not widen the history. The
+                // type goes under it (Graph gives no size).
                 ui.scope(|ui| {
-                    ui.set_max_width((ui.available_width() - 20.0).max(40.0));
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&name)
-                                .font(theme::medium(13.0))
-                                .color(palette.text),
-                        )
-                        .truncate(),
-                    );
+                    ui.set_max_width((ui.available_width() - 32.0).max(40.0));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&name)
+                                    .font(theme::medium(13.0))
+                                    .color(palette.text),
+                            )
+                            .truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::files::type_line(&name))
+                                    .font(theme::regular(11.0))
+                                    .color(palette.dim),
+                            )
+                            .truncate(),
+                        );
+                    });
                 });
                 if attachment.url.is_some() {
+                    ui.add_space(4.0);
                     theme::icon(ui, Icon::ExternalLink, 13.0, palette.dim);
                 }
             });
@@ -1050,4 +1117,20 @@ fn emoji_button(
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flash_curve;
+
+    #[test]
+    fn a_jump_flash_holds_then_fades_out() {
+        assert_eq!(flash_curve(0.0), 1.0);
+        assert_eq!(flash_curve(0.79), 1.0, "held long enough to notice");
+        let midway = flash_curve(1.4);
+        assert!(midway > 0.0 && midway < 1.0, "fading: {midway}");
+        assert!(flash_curve(1.6) < midway);
+        assert_eq!(flash_curve(2.0), 0.0);
+        assert_eq!(flash_curve(10.0), 0.0);
+    }
 }

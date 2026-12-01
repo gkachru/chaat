@@ -93,6 +93,17 @@ pub fn clock(millis: Millis) -> String {
         .unwrap_or_default()
 }
 
+/// The hover text of a message's time: `Tuesday 1 December 2026, 14:05`.
+pub fn full_label(millis: Millis) -> String {
+    LOCAL.with(|tz| full_label_in(millis, tz))
+}
+
+pub fn full_label_in(millis: Millis, tz: &TimeZone) -> String {
+    zoned(millis, tz)
+        .map(|z| z.strftime("%A %-d %B %Y, %H:%M").to_string())
+        .unwrap_or_default()
+}
+
 /// The chat list's label: the time today, `Yesterday`, the weekday within a
 /// week, else the date.
 pub fn short_label(millis: Millis, now: Millis) -> String {
@@ -209,6 +220,15 @@ mod tests {
         assert_eq!(
             local_date_time(local),
             ("2026-11-24".to_owned(), "09:00".to_owned())
+        );
+    }
+
+    #[test]
+    fn full_label_names_the_day_date_year_and_time() {
+        let tz = TimeZone::UTC;
+        assert_eq!(
+            full_label_in(parse_iso("2026-12-01T14:05:59Z").unwrap(), &tz),
+            "Tuesday 1 December 2026, 14:05"
         );
     }
 
