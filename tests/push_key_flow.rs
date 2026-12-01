@@ -33,6 +33,20 @@ fn push_result(event: AccountEvent) -> Option<Result<(), String>> {
 }
 
 /// Waits for the first service event `pick` accepts.
+/// Whether `done` turns true within `seconds`, checking every 10 ms.
+fn wait_until(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if done() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn wait_service<T>(
     service: &Backend<ServiceRole>,
     seconds: u64,
@@ -198,7 +212,12 @@ async fn a_keyed_relay_needs_the_stored_key() {
     let leftovers = AppDirs::under(dir.path())
         .account(ACCOUNT)
         .join(chaat::realtime::LEFTOVERS_FILE);
-    assert!(leftovers.exists(), "live subscriptions are recorded");
+    // The loop reports Live before it records the subscriptions, so give
+    // the write a moment instead of looking once.
+    assert!(
+        wait_until(5, || leftovers.exists()),
+        "live subscriptions are recorded"
+    );
     drop(backend);
     assert!(
         !leftovers.exists(),
