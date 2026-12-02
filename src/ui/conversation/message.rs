@@ -865,8 +865,13 @@ pub(super) struct Placement {
     pub(super) bubble: Option<egui::Rect>,
 }
 
-/// The actions shown over the hovered message: quick reactions, reply, and
-/// a menu with the rest. Returns the toolbar's rect.
+/// How many of `QUICK_REACTIONS` the hover bar shows: Like, Heart, Laugh
+/// and Surprised. Sad and Angry stay in the Add a reaction popup.
+const BAR_REACTIONS: usize = 4;
+
+/// The actions shown over the hovered message: quick reactions, reply,
+/// Edit on your own messages, and a menu with the rest. Returns the
+/// toolbar's rect.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hover_toolbar(
     ui: &mut egui::Ui,
@@ -882,8 +887,9 @@ pub(super) fn hover_toolbar(
     let palette = &app.palette;
     let can_edit =
         mine && (!conversation.is_channel() || app.has_scope("ChannelMessage.ReadWrite"));
+    let buttons = if can_edit { 3.0 } else { 2.0 };
     let size = vec2(
-        QUICK_REACTIONS.len() as f32 * 32.0 + 28.0 + 9.0 + 2.0 * 28.0 + 6.0,
+        BAR_REACTIONS as f32 * 32.0 + 28.0 + 9.0 + buttons * 28.0 + 6.0,
         36.0,
     );
     let clip = ui.clip_rect();
@@ -915,7 +921,7 @@ pub(super) fn hover_toolbar(
         .input(|i| i.pointer.hover_pos())
         .filter(|p| rect.contains(*p))
         .map(|p| ((p.x - rect.left() - 3.0) / 32.0).floor())
-        .filter(|i| (0.0..QUICK_REACTIONS.len() as f32).contains(i))
+        .filter(|i| (0.0..BAR_REACTIONS as f32).contains(i))
         .map(|i| i as usize);
     let reacted = |emoji: &str| {
         message.is_some_and(|m| {
@@ -940,7 +946,9 @@ pub(super) fn hover_toolbar(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    for (index, emoji) in QUICK_REACTIONS.into_iter().enumerate() {
+                    for (index, emoji) in
+                        QUICK_REACTIONS[..BAR_REACTIONS].iter().copied().enumerate()
+                    {
                         let on = reacted(emoji);
                         let color = if pointed.is_none_or(|p| p == index) {
                             palette.text
@@ -1003,6 +1011,18 @@ pub(super) fn hover_toolbar(
                         palette.secondary,
                     );
                     widgets::on_click(&reply, actions, Action::StartReply(id.to_owned()));
+                    if can_edit {
+                        let edit = widgets::icon_button_sized(
+                            ui,
+                            palette,
+                            Icon::Pencil,
+                            "Edit",
+                            28.0,
+                            16.0,
+                            palette.secondary,
+                        );
+                        widgets::on_click(&edit, actions, Action::StartEdit(id.to_owned()));
+                    }
                     let more = widgets::icon_button_sized(
                         ui,
                         palette,

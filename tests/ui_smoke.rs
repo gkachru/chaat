@@ -1970,28 +1970,35 @@ fn the_hover_bar_keeps_edit_delete_and_copy_in_a_menu() {
     h.frames(5);
     let (own, _) = bubbles(&h);
     let bubble = *own.last().expect("an own bubble is on screen");
-    // Beside the bubble, in the same row: no bar. 😡 shows only in the bar.
+    // 😮 also shows as a reaction pill, so the bar is one more of it.
+    let surprised = |h: &Harness| painted_texts(h).iter().filter(|t| *t == "😮").count();
+    let before = surprised(&h);
+    // Beside the bubble, in the same row: no bar.
     h.frame_with(vec![egui::Event::PointerMoved(
         bubble.left_center() - egui::vec2(60.0, 0.0),
     )]);
     h.frames(2);
-    assert!(
-        !painted_texts(&h).iter().any(|t| t == "😡"),
-        "only the bubble shows the bar"
-    );
+    assert_eq!(surprised(&h), before, "only the bubble shows the bar");
     h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
     h.frames(2);
-    assert!(
-        !painted_texts(&h).iter().any(|t| t == "😡"),
+    assert_eq!(
+        surprised(&h),
+        before,
         "the bar waits for the pointer to rest"
     );
     h.frames(25); // past the hover delay
     let texts = painted_texts(&h);
-    assert!(texts.iter().any(|t| t == "😡"), "quick reactions show");
-    assert!(!texts.iter().any(|t| t == "Edit"), "Edit waits in the menu");
+    assert_eq!(surprised(&h), before + 1, "quick reactions show");
+    for gone in ["😢", "😡"] {
+        assert!(!texts.iter().any(|t| t == gone), "{gone} is not in the bar");
+    }
+    assert!(
+        !texts.iter().any(|t| t == "Edit"),
+        "Edit is an icon in the bar"
+    );
     // The bar sits on the bubble's top edge from its left end (wider than
-    // the bar here), its More button last.
-    let bar = 6.0 * 32.0 + 28.0 + 9.0 + 2.0 * 28.0 + 6.0;
+    // the bar here): four reactions, More reactions, Reply, Edit, then More.
+    let bar = 4.0 * 32.0 + 28.0 + 9.0 + 3.0 * 28.0 + 6.0;
     assert!(bubble.width() > bar);
     h.click(egui::pos2(bubble.left() + bar - 17.0, bubble.top() - 16.0));
     let texts = painted_texts(&h);
@@ -2005,6 +2012,53 @@ fn the_hover_bar_keeps_edit_delete_and_copy_in_a_menu() {
         .memory(|m| m.area_rect(menu))
         .expect("the menu is an area");
     assert!(rect.width() < 240.0, "the menu fits its items: {rect:?}");
+}
+
+#[test]
+fn the_hover_bar_edits_your_own_messages_in_one_click() {
+    let chat = ConversationId::Chat("19:demo-ada@unq.gbl.spaces".into());
+    let mut h = Harness::new();
+    h.act(Action::OpenConversation(chat.clone()));
+    h.frames(5);
+    let me = h.app.me().to_owned();
+    let (own, others) = bubbles(&h);
+
+    // Your own message: Edit sits left of More.
+    let bubble = *own.last().expect("an own bubble is on screen");
+    h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
+    h.frames(25);
+    let bar = 4.0 * 32.0 + 28.0 + 9.0 + 3.0 * 28.0 + 6.0;
+    h.click(egui::pos2(bubble.left() + bar - 45.0, bubble.top() - 16.0));
+    let editing = h.app.drafts[&chat]
+        .editing
+        .clone()
+        .expect("Edit starts editing");
+    let message = h.app.conversations[&chat]
+        .messages
+        .iter()
+        .find(|m| m.id == editing)
+        .expect("the edited message is in the chat");
+    assert_eq!(message.author_id.as_deref(), Some(me.as_str()));
+    h.app.drafts.get_mut(&chat).unwrap().editing = None;
+
+    // Someone else's message: no Edit, so the same spot from the right is
+    // Reply.
+    let bubble = others
+        .iter()
+        .copied()
+        .max_by(|a, b| a.width().total_cmp(&b.width()))
+        .expect("another person's bubble is on screen");
+    let bar = 4.0 * 32.0 + 28.0 + 9.0 + 2.0 * 28.0 + 6.0;
+    assert!(bubble.width() > bar);
+    h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
+    h.frames(25);
+    h.click(egui::pos2(bubble.right() - 45.0, bubble.top() - 16.0));
+    let draft = &h.app.drafts[&chat];
+    assert!(
+        draft.editing.is_none(),
+        "no Edit on other people's messages"
+    );
+    assert!(draft.reply_to.is_some(), "Reply sits left of More");
 }
 
 #[test]
@@ -2279,7 +2333,7 @@ fn emoji_draw_one_step_larger_than_the_text_around_them() {
         .into_iter()
         .filter_map(|shape| match shape {
             egui::epaint::Shape::Text(text)
-                if text.galley.job.text == "😡"
+                if text.galley.job.text == "😆"
                     && (bubble.top() - 38.0..bubble.top()).contains(&text.pos.y) =>
             {
                 Some(text.galley.job.sections[0].format.font_id.size)
@@ -6946,10 +7000,12 @@ fn more_reactions_opens_the_same_picker() {
         h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
         h.frames(27);
         assert!(!has_text(h, "Search emoji"));
-        // The sixth quick reaction (angry face) is the last before the More
-        // button, which sits half a reaction and half a button further on.
-        let sixth = text_center(h, "\u{1F621}").expect("the hover bar shows");
-        h.click(egui::pos2(sixth.x + 16.0 + 14.0, sixth.y));
+        // The bar starts at the bubble's left edge: a 3 point margin, four
+        // quick reactions, then the More reactions button.
+        h.click(egui::pos2(
+            bubble.left() + 3.0 + 4.0 * 32.0 + 14.0,
+            bubble.top() - 16.0,
+        ));
         assert!(has_text(h, "Search emoji"), "the picker is open");
     });
 }
@@ -7484,7 +7540,7 @@ fn right_click_on(h: &mut Harness, wanted: &str) {
 /// of the floating cards at the top right on narrow windows).
 fn open_more_menu(h: &mut Harness) {
     h.frames(3);
-    let bar = 6.0 * 32.0 + 28.0 + 9.0 + 2.0 * 28.0 + 6.0;
+    let bar = 4.0 * 32.0 + 28.0 + 9.0 + 2.0 * 28.0 + 6.0;
     let (_, others) = bubbles(h);
     let bubble = others
         .into_iter()
@@ -7492,14 +7548,16 @@ fn open_more_menu(h: &mut Harness) {
         .expect("a bubble from someone else is on screen");
     h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
     h.frames(25); // past the hover delay
-    // The bar is painted as a surface-filled rect of its own width; More is
-    // its last button.
+    // The bar is painted as a surface-filled rect of its own width on the
+    // bubble's top edge; More is its last button.
     let surface = h.app.palette.surface;
     let bar_rect = painted_shapes(h)
         .into_iter()
         .filter_map(|shape| match shape {
             egui::epaint::Shape::Rect(r)
-                if same_fill(r.fill, surface) && (r.rect.width() - bar).abs() < 4.0 =>
+                if same_fill(r.fill, surface)
+                    && (r.rect.width() - bar).abs() < 4.0
+                    && (r.rect.bottom() - bubble.top()).abs() < 4.0 =>
             {
                 Some(r.rect)
             }
