@@ -4,6 +4,29 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.9.2 (2026-12-02)
+
+### Changed
+
+- The bar that appears when you point at a message has an Edit button on
+  your own messages, and four quick reactions instead of six. All six are
+  still under Add a reaction.
+- Pause notifications in the account menu opens a submenu of durations.
+- With a typing indicators plugin, "X is typing" floats over the bottom of
+  the history instead of taking a row of its own above the composer.
+
+### Fixed
+
+- Opening a chat shows it once, at its newest message, without a blank
+  frame, a glide from older messages or messages shifting while it loads.
+- Opening a chat at a message (from a quote, pin or search) goes straight
+  there.
+- The messages no longer jump when the pinned messages banner arrives, when
+  the composer changes height, or when a code block with a long line gets
+  its scroll bar.
+- Cards, inline images and your own messages keep their size from the first
+  frame they are drawn.
+
 ## 0.9.1 (2026-12-02)
 
 ### Changed
