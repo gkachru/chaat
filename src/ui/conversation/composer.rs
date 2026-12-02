@@ -81,7 +81,12 @@ fn file_size(path: &std::path::Path) -> String {
     }
 }
 
-pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &ConversationId) {
+/// Returns the panel's outer rect as laid out this frame.
+pub(super) fn composer(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    conversation: &ConversationId,
+) -> egui::Rect {
     let palette = app.palette;
     let title = app.title_of(conversation);
     let channel = conversation.is_channel();
@@ -145,7 +150,7 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
         clicked.and_then(|index| candidates.get(index).cloned());
     let mut composer_top = None;
     let max_editor_height = (ui.available_height() / 3.0).clamp(40.0, 200.0);
-    egui::Panel::bottom("composer")
+    let panel = egui::Panel::bottom("composer")
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.window).inner_margin(Margin {
             left: 16,
@@ -655,7 +660,9 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
                         }
                     });
                 });
-        });
+        })
+        .response
+        .rect;
     ui.ctx().data_mut(|d| d.insert_temp(selected_id, selected));
     // The mention list, just above the composer.
     if picked.is_none()
@@ -744,6 +751,7 @@ pub(super) fn composer(app: &mut App, ui: &mut egui::Ui, conversation: &Conversa
         app.drafts.remove(conversation);
     }
     app.actions.extend(actions);
+    panel
 }
 
 /// "Sending as <name>" above the input, for a chat that more than one signed-in

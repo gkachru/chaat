@@ -71,8 +71,48 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, conversation: ConversationId) {
     header(app, ui, &conversation);
     find::show(app, ui, &conversation);
     pin_banner(app, ui, &conversation);
-    composer(app, ui, &conversation);
-    history(app, ui, &conversation);
+    // egui sizes a bottom panel from its last frame and grows it downward,
+    // so a composer taller or shorter than last frame's (another chat's,
+    // a new line, the format bar) would sit off the window's bottom for a
+    // frame and hand the history the wrong height. Move what it painted
+    // into place and give the history the room that is really left.
+    let bottom = ui.available_rect_before_wrap().bottom();
+    let layer = ui.layer_id();
+    let next_shape = |ui: &egui::Ui| {
+        ui.ctx().graphics(|g| {
+            g.get(layer)
+                .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+        })
+    };
+    let first_shape = next_shape(ui);
+    let panel = composer(app, ui, &conversation);
+    let last_shape = next_shape(ui);
+    let shift = bottom - panel.bottom();
+    if shift.abs() > 0.01 {
+        ui.ctx().graphics_mut(|g| {
+            let list = g.entry(layer);
+            for index in first_shape.0..last_shape.0 {
+                list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
+                    clipped.shape.translate(vec2(0.0, shift));
+                    let mut clip = clipped.clip_rect.translate(vec2(0.0, shift));
+                    // The panel's own clip ended at the stale height.
+                    if clipped.clip_rect.bottom() >= bottom - 0.5 {
+                        clip.max.y = clip.max.y.max(bottom);
+                    }
+                    clipped.clip_rect = clip;
+                });
+            }
+        });
+    }
+    let mut room = ui.available_rect_before_wrap();
+    room.max.y = panel.top() + shift;
+    // Always in this scope, so the history's ids stay the same.
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("history-room")
+            .max_rect(room),
+        |ui| history(app, ui, &conversation),
+    );
 }
 
 pub use pins::pin_banner_bottom;

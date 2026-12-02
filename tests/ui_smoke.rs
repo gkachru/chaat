@@ -9923,3 +9923,52 @@ fn opening_a_chat_at_a_message_appears_once_without_a_glide() {
         .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
     assert_eq!(at_end, Some(true), "the newest message opens at the end");
 }
+
+#[test]
+fn a_chat_with_a_taller_composer_opens_without_a_jump() {
+    // Its draft makes the composer three lines taller than the chat shown
+    // before. egui sizes the panel from the last frame; the history and
+    // the composer still land where they stay in the first frame.
+    let grace = ConversationId::Chat("19:demo-grace@unq.gbl.spaces".into());
+    let mut h = Harness::new();
+    h.size.y = 600.0;
+    h.act(Action::OpenConversation(ConversationId::Chat(
+        ADA_CHAT.into(),
+    )));
+    h.frames(4);
+    h.app.drafts.insert(
+        grace.clone(),
+        chaat::app::Draft {
+            text: "one
+two
+three
+four"
+                .into(),
+            ..Default::default()
+        },
+    );
+    h.app.actions.push(Action::OpenConversation(grace));
+    let mut first = None;
+    for frame in 0..10 {
+        h.frames(1);
+        let draft = painted_shapes(&h)
+            .into_iter()
+            .find_map(|shape| match shape {
+                egui::epaint::Shape::Text(text)
+                    if text.galley.job.text.starts_with(
+                        "one
+",
+                    ) =>
+                {
+                    Some(text.pos.y)
+                }
+                _ => None,
+            })
+            .expect("the draft shows");
+        let shown = (draft, shown_bubbles(&h));
+        match &first {
+            None => first = Some(shown),
+            Some(first) => assert_eq!(first, &shown, "moved at frame {frame}"),
+        }
+    }
+}
