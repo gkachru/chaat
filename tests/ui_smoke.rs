@@ -7506,7 +7506,8 @@ fn themed(theme: &ThemeChoice, width: f32) -> Harness {
     let mut h = Harness::new();
     h.size.x = width;
     h.app.settings.theme = theme.clone();
-    h.frames(3);
+    // An opening chat stays hidden for a few frames while it settles.
+    h.frames(8);
     h
 }
 
@@ -8292,7 +8293,7 @@ fn agents_harness(width: f32, theme: ThemeChoice) -> Harness {
     if width < 500.0 {
         h.app.pretend_docked();
     }
-    h.frames(4);
+    h.frames(8);
     h
 }
 
@@ -9266,7 +9267,7 @@ fn shortcut_cycles_scopes() {
 #[test]
 fn other_account_rows_ask_photos_once() {
     let mut h = Harness::new();
-    h.frames(3);
+    h.frames(8);
     assert!(h.app.unified_view());
     // Avatars never ask for photos in the demo; leave it, as other tests do.
     h.app.demo = false;
@@ -9707,5 +9708,94 @@ fn the_general_page_points_to_the_typing_plugin_only_when_there_is_one() {
             );
             assert_eq!(find_text(&h, "Open plugin \u{203A}").len(), 1);
         }
+    }
+}
+
+#[test]
+fn pins_arriving_after_opening_keep_the_end_in_view() {
+    let launch = ConversationId::Chat("19:demo-launch@thread.v2".into());
+    for width in [720.0, 1280.0] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        let pins = h.app.pins.remove("19:demo-launch@thread.v2").unwrap();
+        h.act(Action::OpenConversation(launch.clone()));
+        h.frames(10);
+        let at_end = |h: &Harness| {
+            h.ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", launch.key()))))
+        };
+        assert_eq!(at_end(&h), Some(true), "opens at the end ({width})");
+        // Graph's pins answer arrives after the chat is on screen.
+        h.app.pins.insert("19:demo-launch@thread.v2".into(), pins);
+        h.frames(10);
+        assert!(has_text(&h, "Unpin"), "the pins banner shows ({width})");
+        assert_eq!(at_end(&h), Some(true), "still at the end ({width})");
+    }
+}
+
+#[test]
+fn the_end_stays_in_view_when_the_last_message_or_the_window_changes() {
+    let ada = ConversationId::Chat("19:demo-ada@unq.gbl.spaces".into());
+    let at_end = |h: &Harness| {
+        h.ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", ada.key()))))
+    };
+    let mut h = Harness::new();
+    h.act(Action::OpenConversation(ada.clone()));
+    h.frames(10);
+    assert_eq!(at_end(&h), Some(true), "opens at the end");
+    // The window gets shorter.
+    h.size.y -= 60.0;
+    h.frames(5);
+    assert_eq!(at_end(&h), Some(true), "a shorter window keeps the end");
+    // The last message grows (edited, a quote or image filled in).
+    let view = h.app.conversations.get_mut(&ada).unwrap();
+    let last = view.messages.last_mut().unwrap();
+    last.body = chaat::html::RichText::plain(&"A much longer message. ".repeat(40));
+    view.layout.invalidate();
+    h.frames(5);
+    assert_eq!(
+        at_end(&h),
+        Some(true),
+        "a taller last message keeps the end"
+    );
+}
+
+#[test]
+fn a_chat_opened_for_the_first_time_appears_once_at_the_end() {
+    for chat in [
+        "19:demo-launch@thread.v2",
+        "19:demo-grace@unq.gbl.spaces",
+        "19:demo-ada@unq.gbl.spaces",
+    ] {
+        let chat = ConversationId::Chat(chat.into());
+        let mut h = Harness::new();
+        h.size.y = 600.0;
+        h.frames(2);
+        h.app.actions.push(Action::OpenConversation(chat.clone()));
+        // Frame by frame: once bubbles show, none of them moves.
+        let mut first: Option<(Vec<egui::Rect>, Vec<egui::Rect>)> = None;
+        for frame in 0..20 {
+            h.frames(1);
+            let shown = bubbles(&h);
+            if shown.0.is_empty() && shown.1.is_empty() {
+                assert!(
+                    first.is_none(),
+                    "bubbles vanished at frame {frame} ({chat:?})"
+                );
+                continue;
+            }
+            match &first {
+                None => first = Some(shown),
+                Some(first) => {
+                    assert_eq!(first, &shown, "bubbles moved at frame {frame} ({chat:?})")
+                }
+            }
+        }
+        assert!(first.is_some(), "the chat shows ({chat:?})");
+        let at_end = h
+            .ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
+        assert_eq!(at_end, Some(true), "at the end ({chat:?})");
     }
 }

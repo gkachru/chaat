@@ -8,6 +8,10 @@ use super::*;
 use std::collections::HashSet;
 
 /// A guess at a row's height before it is laid out.
+/// The most frames an opening chat stays invisible while it settles at the
+/// end: about 100 ms at 60 frames a second.
+const SETTLE_FRAMES: u8 = 6;
+
 fn estimate(message: &Message, width: f32, grouped: bool) -> f32 {
     let chars = message.body.to_plain().chars().count() as f32;
     let per_line = (bubble_widths(width).1 / 7.2).max(20.0);
@@ -103,6 +107,54 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         let previous_anchor = view.history_anchor.clone();
         let at_end_id = egui::Id::new(("chaat-history-at-end", conversation.key()));
         let at_end = ui.ctx().data(|d| d.get_temp(at_end_id)).unwrap_or(true);
+        // A chat that was not drawn last frame is opening. Its first frames
+        // start at the top and settle at the end as rows get measured; keep
+        // them invisible until the view stops moving, so the chat appears
+        // once, where it will stay.
+        let key = conversation.key();
+        let frame = ui.ctx().cumulative_frame_nr();
+        let shown_id = egui::Id::new("chaat-history-shown");
+        let opening = ui
+            .ctx()
+            .data(|d| d.get_temp::<(String, u64)>(shown_id))
+            .is_none_or(|(shown, at)| shown != key || at + 1 < frame);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(shown_id, (key.clone(), frame)));
+        let settle_id = egui::Id::new(("chaat-history-settle", key.as_str()));
+        if opening && scroll_to_end && jump.is_none() {
+            ui.ctx().data_mut(|d| d.insert_temp(settle_id, 0u8));
+        }
+        let settling: Option<u8> = ui.ctx().data(|d| d.get_temp(settle_id));
+        // Read before the ScrollArea, which consumes the scroll delta.
+        let person_scrolled = ui.input(|i| {
+            i.smooth_scroll_delta.y != 0.0
+                || i.pointer.any_down()
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                || i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::PageUp
+                                | egui::Key::PageDown
+                                | egui::Key::ArrowUp
+                                | egui::Key::ArrowDown
+                                | egui::Key::Home
+                                | egui::Key::End,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
+        });
+        let jumped_id = egui::Id::new(("chaat-history-jumped", key.as_str()));
+        let time = ui.input(|i| i.time);
+        let jumping = jump.is_some()
+            || ui
+                .ctx()
+                .data(|d| d.get_temp::<f64>(jumped_id))
+                .is_some_and(|at| time - at < 0.5);
         let mut anchor = None;
         let mut heights = std::mem::take(&mut view.heights);
         let mut layout = std::mem::take(&mut view.layout);
@@ -121,6 +173,9 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             .auto_shrink([false, false])
             .stick_to_bottom(jump.is_none())
             .show(ui, |ui| {
+                if settling.is_some() {
+                    ui.multiply_opacity(0.0);
+                }
                 let clip = ui.clip_rect();
                 let scroll_spacing = ui.spacing().item_spacing.y;
                 let margin = (clip.height() * 2.0).max(600.0);
@@ -466,15 +521,43 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                     );
                 }
             });
+        // At the end last frame and still meant to be: snap to it. egui
+        // follows growing content only from an offset exactly at the end,
+        // so a view that settled a fraction of a point short would let a
+        // row that grows later (read ticks, a font, a quote) push the
+        // newest message out of view.
+        let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+        let mut offset = output.state.offset.y;
+        if at_end && !jumping && !person_scrolled && offset < max_offset - 0.25 {
+            let mut state = output.state;
+            state.offset.y = max_offset;
+            state.store(ui.ctx(), output.id);
+            offset = max_offset;
+            ui.ctx().request_repaint();
+        }
         // Whether the view sits at the end, for the next frame.
-        let at_end =
-            output.state.offset.y + output.inner_rect.height() >= output.content_size.y - 2.0;
+        let at_end = offset + output.inner_rect.height() >= output.content_size.y - 2.0;
         ui.ctx().data_mut(|d| d.insert_temp(at_end_id, at_end));
-        let far = find::jump_visible(
-            output.content_size.y,
-            output.state.offset.y,
-            output.inner_rect.height(),
-        );
+        // An opening chat shows once it holds still at the end, or after a
+        // few frames whatever happens.
+        let still_id = egui::Id::new(("chaat-history-still", key.as_str()));
+        let now_at = (offset, output.content_size.y);
+        let still = ui
+            .ctx()
+            .data(|d| d.get_temp::<(f32, f32)>(still_id))
+            .is_some_and(|(o, c)| (o - now_at.0).abs() < 0.5 && (c - now_at.1).abs() < 0.5);
+        ui.ctx().data_mut(|d| d.insert_temp(still_id, now_at));
+        if let Some(count) = settling {
+            if (still && at_end) || count >= SETTLE_FRAMES {
+                ui.ctx().data_mut(|d| d.remove::<u8>(settle_id));
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx().data_mut(|d| d.insert_temp(settle_id, count + 1));
+                ui.ctx().request_repaint();
+            }
+        }
+        let far = settling.is_none()
+            && find::jump_visible(output.content_size.y, offset, output.inner_rect.height());
         // Messages from others that arrived since the view left the end.
         let seen_id = egui::Id::new(("chaat-history-seen", conversation.key()));
         let new = if at_end {
@@ -492,7 +575,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             &palette,
             conversation,
             output.inner_rect,
-            far || new > 0,
+            far || (settling.is_none() && new > 0),
             new,
             &mut actions,
         );
