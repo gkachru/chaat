@@ -1,0 +1,131 @@
+# Changelog
+
+What changed in each Chaat release. The release workflow copies a
+version's section into its GitHub release, so every version needs one
+here before its tag is pushed ([releasing](docs/updates.md)).
+
+## 0.9.1 (2026-12-02)
+
+### Changed
+
+- Attachments show an icon and color for their type (PDF, document,
+  spreadsheet, presentation, image, video, audio, archive, code), with the
+  type under the file name.
+- Jump to latest counts the new messages from others that arrived while
+  you were scrolled up, and appears as soon as one does.
+- Hovering a message time shows the full date.
+- A message you jump to from a quote, pin or search stays highlighted long
+  enough to see.
+
+### Fixed
+
+- Rows above the view that change height (an edit, an image arriving) no
+  longer push the messages you are reading. Inline images fade in once
+  when they are ready.
+- With a read receipts plugin running, ticks that arrive later no longer
+  move the messages.
+
+## 0.9.0 (2026-12-01)
+
+### Added
+
+- Forwarded messages show "Forwarded", the original author and time, and
+  the original text and images, instead of an empty bubble. The chat list
+  and notifications use the forwarded text.
+
+### Changed
+
+- Messages missed while Chaat was closed, asleep or offline (sent more than
+  10 minutes before Chaat learned of them) no longer raise one notification
+  per chat. Mentions and urgent messages still notify; unread badges show
+  the rest.
+
+### Fixed
+
+- Opening a chat lands on the newest message and stays there while newer
+  messages load.
+
+Cached messages are converted again once after updating, to pick up
+forwards.
+
+## 0.8.0 (2026-12-01)
+
+### Added
+
+- Read receipts through an optional plugin that offers `read_receipts`.
+  Microsoft Graph has no read state for other people, so Chaat cannot show
+  receipts on its own.
+  - A tick right of each of your messages in 1:1 and group chats: one when
+    sent, two once someone has read it, accent colored once everyone has.
+    Hover for Sent, Seen, Seen by or Seen by everyone.
+  - With the new `receipts` need approved, Chaat tells the plugin which 1:1
+    or group chat is open: the account and chat ID only.
+  - No ticks in meeting chats, channels, chats over 20 people, or while
+    your own Teams read receipts are off. Settings > Plugins says so.
+  - Read times are kept in memory only, never on disk or in logs.
+
+## 0.7.0 (2026-12-01)
+
+### Added
+
+- Typing indicators through an optional plugin that offers
+  `typing_indicators`. Microsoft Graph has no typing API.
+  - "X is typing" above the composer, and "typing..." in the chat list
+    preview.
+  - A typer clears on their next message, or 22 seconds after the last
+    signal.
+  - Your own typing goes to the plugin only after you approve the new
+    `typing` need: the chat ID and start or stop, never any text. Chats
+    only, not channels.
+  - Settings > Plugins shows which plugin provides typing, per account.
+
+## 0.6.0 (2026-11-30)
+
+### Added
+
+- Pinned chats: Pin and Unpin in a chat's menu. Pinned chats lead the list
+  under a Pinned heading, the rest under Recent, in each account and in
+  Unified. Graph has no pinned-chats API, so pins are kept on this device
+  only and do not sync with Teams.
+
+### Changed
+
+- The formatting hint under the composer is gone; the format bar covers it.
+
+## 0.5.0 (2026-11-29)
+
+### Added
+
+- Files section (`⌘6`): files shared in chats and channels, newest first,
+  with search, type filters, a chats or channels filter and sorting. Open a
+  file in the browser, copy its link or go to its message. Built from the
+  local cache: no new permission and no extra requests.
+- Recordings: search by recording or meeting chat name, sort by date, name
+  or meeting chat, and every account's recordings in Unified.
+
+### Fixed
+
+- File links with spaces now open in the browser chosen under "Open all
+  links in" instead of the default browser.
+- The setup file passphrase dialog fits its content.
+- With Unified only, the logo is centered above the rule.
+
+## 0.4.1 (2026-11-27)
+
+First public release. Highlights:
+
+- Several work or school accounts in one window, each with its own tile,
+  plus a Unified view of chats, teams, calendar and calls across accounts.
+- Chats and channels: history, send, quote replies, reactions, edit,
+  delete, mentions, files, drafts and an outbox that survives a restart,
+  a format bar, emoji, code blocks and tables, pinned messages and find in
+  chat.
+- Calendar with meeting reminders and Join, and meeting recording links.
+  Calls and meetings run in Teams on the web beside Chaat.
+- Local full-text search plus Microsoft Search, and a `⌘K` switcher.
+- Notifications with quiet rules, mute and urgent repeats.
+- Plugins: push updates, AI agents that propose replies you approve,
+  presence lights and call alerts, each with the data you approve and
+  nothing more.
+- Signed updates for Windows and Linux, and a `.deb` for Ubuntu 22.04+ and
+  Debian 12+. No macOS release yet.

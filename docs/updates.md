@@ -50,6 +50,10 @@ check in Settings.
 
 1. Keep Cargo.toml and Cargo.lock at the intended version. A release tag
    must match it exactly, such as `v0.4.0`.
+   In the same commit, add a `## X.Y.Z (date)` section to `CHANGELOG.md`
+   saying what changed for people using Chaat (Added, Changed, Fixed). The
+   release workflow fails without it, and copies it into the release, ahead
+   of GitHub's compare link (`packaging/release-notes.sh`).
 2. Ensure the GitHub repository secret `UPDATE_SIGNING_KEY` holds the PEM
    Ed25519 private key matching `packaging/update-public-key.hex`. Keep a
    separate secure backup. Never commit the private key. Generate a pair
@@ -69,7 +73,8 @@ check in Settings.
    `ubuntu-22.04`) and Windows x86_64
    packages. The `.deb` is covered by the signed checksums but has no
    self-update path; `packaging/linux/deb.sh` builds it locally. It checks that the signing key matches the compiled public key,
-   signs `checksums.txt`, and creates a **draft** release.
+   signs `checksums.txt`, and creates a **draft** release with the
+   version's `CHANGELOG.md` section as its notes.
 4. Inspect the packages and release notes. On each platform, install the
    packages and check sign-in, a chat, and an update with a real account.
    Then publish the draft. This publication is what
