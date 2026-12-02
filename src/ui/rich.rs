@@ -750,16 +750,20 @@ fn image(
             );
             let shown = ui.ctx().animate_bool_with_time(fade, decoded, IMAGE_FADE);
             let backdrop = ui.painter().add(egui::Shape::Noop);
-            let response = ui
-                .add(
-                    picture
-                        .tint(egui::Color32::WHITE.gamma_multiply(shown))
-                        .corner_radius(CornerRadius::same(6))
-                        .sense(Sense::click())
-                        .alt_text(alt.unwrap_or("Image")),
-                )
+            // Always the image's own size: egui's Image widget takes a
+            // smaller spinner size while the texture decodes, and the row
+            // would shrink and grow back under the reader.
+            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+            let response = response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Open image preview");
+            if decoded && ui.is_rect_visible(rect) {
+                picture
+                    .tint(egui::Color32::WHITE.gamma_multiply(shown))
+                    .corner_radius(CornerRadius::same(6))
+                    .alt_text(alt.unwrap_or("Image"))
+                    .paint_at(ui, rect);
+            }
             if shown < 1.0 {
                 ui.painter().set(
                     backdrop,

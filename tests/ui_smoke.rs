@@ -9804,7 +9804,7 @@ fn a_chat_opened_for_the_first_time_appears_once_at_the_end() {
         let mut first: Option<(Vec<egui::Rect>, Vec<egui::Rect>)> = None;
         for frame in 0..20 {
             h.frames(1);
-            let shown = bubbles(&h);
+            let shown = shown_bubbles(&h);
             if shown.0.is_empty() && shown.1.is_empty() {
                 assert!(
                     first.is_none(),
@@ -9825,4 +9825,101 @@ fn a_chat_opened_for_the_first_time_appears_once_at_the_end() {
             .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
         assert_eq!(at_end, Some(true), "at the end ({chat:?})");
     }
+}
+
+#[test]
+fn a_chat_whose_messages_arrive_after_the_click_appears_once_at_the_end() {
+    // Outside the demo, a chat's messages come from the disk cache a few
+    // frames after it opens, when the end-scroll has already run out.
+    let chat = ConversationId::Chat("19:demo-launch@thread.v2".into());
+    let mut h = Harness::new();
+    h.size.y = 600.0;
+    h.frames(2);
+    let messages = std::mem::take(&mut h.app.conversations.get_mut(&chat).unwrap().messages);
+    h.app.actions.push(Action::OpenConversation(chat.clone()));
+    h.frames(8);
+    let view = h.app.conversations.get_mut(&chat).unwrap();
+    view.messages = messages;
+    view.layout.invalidate();
+    let mut first: Option<(Vec<egui::Rect>, Vec<egui::Rect>)> = None;
+    for frame in 0..20 {
+        h.frames(1);
+        let shown = shown_bubbles(&h);
+        if shown.0.is_empty() && shown.1.is_empty() {
+            assert!(first.is_none(), "bubbles vanished at frame {frame}");
+            continue;
+        }
+        match &first {
+            None => first = Some(shown),
+            Some(first) => assert_eq!(first, &shown, "bubbles moved at frame {frame}"),
+        }
+    }
+    assert!(first.is_some(), "the chat shows");
+    let at_end = h
+        .ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
+    assert_eq!(at_end, Some(true), "at the end");
+}
+
+/// The bubbles inside the history's view (below the header): an opening
+/// frame also carries rows clipped away above it, which `bubbles`, blind to
+/// clips, lists.
+fn shown_bubbles(h: &Harness) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
+    let (own, others) = bubbles(h);
+    let keep = |r: &egui::Rect| r.bottom() > 70.0 && r.top() < h.size.y;
+    (
+        own.into_iter().filter(keep).collect(),
+        others.into_iter().filter(keep).collect(),
+    )
+}
+
+#[test]
+fn opening_a_chat_at_a_message_appears_once_without_a_glide() {
+    let chat = ConversationId::Chat("19:demo-launch@thread.v2".into());
+    let mut h = Harness::new();
+    h.size.y = 600.0;
+    h.frames(2);
+    let (target, newest) = {
+        let messages = &h.app.conversations[&chat].messages;
+        (
+            messages.iter().find(|m| !m.system).unwrap().id.clone(),
+            messages.last().unwrap().id.clone(),
+        )
+    };
+    h.app.actions.push(Action::OpenMessage {
+        conversation: chat.clone(),
+        message: target,
+    });
+    let mut first: Option<(Vec<egui::Rect>, Vec<egui::Rect>)> = None;
+    for frame in 0..30 {
+        h.frames(1);
+        let shown = shown_bubbles(&h);
+        if shown.0.is_empty() && shown.1.is_empty() {
+            assert!(first.is_none(), "bubbles vanished at frame {frame}");
+            continue;
+        }
+        match &first {
+            None => first = Some(shown),
+            Some(first) => assert_eq!(first, &shown, "bubbles moved at frame {frame}"),
+        }
+    }
+    assert!(first.is_some(), "the chat shows");
+    let at_end = h
+        .ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
+    assert_eq!(at_end, Some(false), "it stays at the older message");
+
+    // Opening at the newest message opens at the end.
+    let mut h = Harness::new();
+    h.size.y = 600.0;
+    h.frames(2);
+    h.app.actions.push(Action::OpenMessage {
+        conversation: chat.clone(),
+        message: newest,
+    });
+    h.frames(10);
+    let at_end = h
+        .ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new(("chaat-history-at-end", chat.key()))));
+    assert_eq!(at_end, Some(true), "the newest message opens at the end");
 }

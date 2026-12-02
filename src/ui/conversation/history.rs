@@ -76,7 +76,34 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
     let me = app.me().to_owned();
     let now = crate::time::now();
     let mut actions: Vec<Action> = Vec::new();
-    let jump = app.jump_to.take();
+    // A chat that was not drawn last frame is opening. Its first frames
+    // start at the top and settle (at the end, or at a jumped-to message)
+    // as rows get measured; they stay invisible until the view stops
+    // moving, so the chat appears once, where it will stay.
+    let key = conversation.key();
+    let frame = ui.ctx().cumulative_frame_nr();
+    let shown_id = egui::Id::new("chaat-history-shown");
+    let opening = ui
+        .ctx()
+        .data(|d| d.get_temp::<(String, u64)>(shown_id))
+        .is_none_or(|(shown, at)| shown != key || at + 1 < frame);
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(shown_id, (key.clone(), frame)));
+    let mut jump = app.jump_to.take();
+    // Opening at the newest message (a notification, usually) is opening
+    // at the end: centering it would cut off the bottom of the chat.
+    if opening
+        && jump.is_some()
+        && jump.as_ref()
+            == app
+                .conversations
+                .get(conversation)
+                .and_then(|view| view.messages.last())
+                .map(|m| &m.id)
+    {
+        jump = None;
+        app.scroll_to_end = app.scroll_to_end.max(4);
+    }
     // A jump to a loaded message wins over the end-scroll of an opening.
     if jump.as_ref().is_some_and(|id| {
         app.conversations
@@ -112,17 +139,13 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         // start at the top and settle at the end as rows get measured; keep
         // them invisible until the view stops moving, so the chat appears
         // once, where it will stay.
-        let key = conversation.key();
-        let frame = ui.ctx().cumulative_frame_nr();
-        let shown_id = egui::Id::new("chaat-history-shown");
-        let opening = ui
-            .ctx()
-            .data(|d| d.get_temp::<(String, u64)>(shown_id))
-            .is_none_or(|(shown, at)| shown != key || at + 1 < frame);
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(shown_id, (key.clone(), frame)));
         let settle_id = egui::Id::new(("chaat-history-settle", key.as_str()));
-        if opening && scroll_to_end && jump.is_none() {
+        // Not only while the end-scroll runs: a chat's messages often
+        // arrive from the disk cache a few frames after the click.
+        // An opening at the end draws its first frame at the end (below);
+        // one that jumps to a message is hidden until it settles there.
+        let open_at_end = opening && jump.is_none();
+        if opening && jump.is_some() {
             ui.ctx().data_mut(|d| d.insert_temp(settle_id, 0u8));
         }
         let settling: Option<u8> = ui.ctx().data(|d| d.get_temp(settle_id));
@@ -169,6 +192,16 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         let app_ro: &App = app;
         // Opening a conversation shows its newest messages; from then on egui
         // keeps the view at the end while it is there.
+        // Where this frame's shapes start, to move the history's rows
+        // after the fact in an opening frame.
+        let layer = ui.layer_id();
+        let first_shape = ui.ctx().graphics(|g| {
+            g.get(layer)
+                .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+        });
+        let mut drawn_offset = 0.0;
+        let mut last_shape = first_shape;
+        let mut view_clip = egui::Rect::NOTHING;
         let output = egui::ScrollArea::vertical()
             .id_salt(("history", conversation.key()))
             .auto_shrink([false, false])
@@ -178,6 +211,14 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                     ui.multiply_opacity(0.0);
                 }
                 let clip = ui.clip_rect();
+                // The offset these rows are drawn at.
+                drawn_offset = clip.top() - ui.max_rect().top();
+                view_clip = clip;
+                // Rows outside the clip are not painted, and an opening
+                // frame paints the end rows before moving them into view.
+                if open_at_end {
+                    ui.set_clip_rect(clip.expand2(vec2(0.0, 1.0e6)));
+                }
                 let scroll_spacing = ui.spacing().item_spacing.y;
                 let margin = (clip.height() * 2.0).max(600.0);
                 Frame::new()
@@ -262,10 +303,18 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                             },
                         );
                         let origin = ui.cursor().top();
-                        let visible = layout.visible(
-                            clip.top() - origin - margin,
-                            clip.bottom() - origin + margin,
-                        );
+                        // An opening frame lays out the rows at the end,
+                        // where the view is about to be, not those at the
+                        // top where a new scroll area starts.
+                        let visible = if open_at_end {
+                            let end = layout.total();
+                            layout.visible(end - clip.height() - margin, end + margin)
+                        } else {
+                            layout.visible(
+                                clip.top() - origin - margin,
+                                clip.bottom() - origin + margin,
+                            )
+                        };
                         let target_id =
                             jump.as_ref().or_else(|| restore.as_ref().map(|(id, _)| id));
                         let target_index =
@@ -338,7 +387,18 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                                 layout.measure(index, measured);
                                 if jump.as_deref() == Some(message.id.as_str()) {
                                     super::message::start_flash(ui.ctx(), &message.id);
-                                    ui.scroll_to_rect(rect, Some(Align::Center));
+                                    // In an opening chat, at once: it is
+                                    // hidden while it settles, and a glide
+                                    // from the top would cross the history.
+                                    if opening {
+                                        ui.scroll_to_rect_animation(
+                                            rect,
+                                            Some(Align::Center),
+                                            egui::style::ScrollAnimation::none(),
+                                        );
+                                    } else {
+                                        ui.scroll_to_rect(rect, Some(Align::Center));
+                                    }
                                 }
                                 if let Some((id, offset)) = &restore
                                     && id == &message.id
@@ -526,6 +586,11 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                         egui::style::ScrollAnimation::none(),
                     );
                 }
+                // The rows end here; the scroll bar and fades come after.
+                last_shape = ui.ctx().graphics(|g| {
+                    g.get(layer)
+                        .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+                });
             });
         // At the end last frame and still meant to be: snap to it. egui
         // follows growing content only from an offset exactly at the end,
@@ -534,7 +599,30 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         // newest message out of view.
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let mut offset = output.state.offset.y;
-        if at_end && !jumping && !person_scrolled && offset < max_offset - 0.25 {
+        // An opening frame: its rows were measured where they are, so the
+        // end is now known exactly. Move what was painted to show the end
+        // and keep that offset, so the chat appears once, in place.
+        if open_at_end {
+            let shift = drawn_offset - max_offset;
+            if shift.abs() > 0.01 {
+                ui.ctx().graphics_mut(|g| {
+                    let list = g.entry(layer);
+                    for index in first_shape.0..last_shape.0 {
+                        list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
+                            clipped.shape.translate(vec2(0.0, shift));
+                            clipped.clip_rect = clipped
+                                .clip_rect
+                                .translate(vec2(0.0, shift))
+                                .intersect(view_clip);
+                        });
+                    }
+                });
+            }
+            let mut state = output.state;
+            state.offset.y = max_offset;
+            state.store(ui.ctx(), output.id);
+            offset = max_offset;
+        } else if at_end && !jumping && !person_scrolled && offset < max_offset - 0.25 {
             let mut state = output.state;
             state.offset.y = max_offset;
             state.store(ui.ctx(), output.id);
@@ -554,7 +642,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             .is_some_and(|(o, c)| (o - now_at.0).abs() < 0.5 && (c - now_at.1).abs() < 0.5);
         ui.ctx().data_mut(|d| d.insert_temp(still_id, now_at));
         if let Some(count) = settling {
-            if (still && at_end) || count >= SETTLE_FRAMES {
+            if still || count >= SETTLE_FRAMES {
                 ui.ctx().data_mut(|d| d.remove::<u8>(settle_id));
                 ui.ctx().request_repaint();
             } else {

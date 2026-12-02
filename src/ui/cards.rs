@@ -94,26 +94,48 @@ fn element_ui(
             subtle,
         } => text_ui(ui, palette, text, size_points(*size), *bold, *subtle),
         Element::Facts(facts) => {
-            egui::Grid::new("facts")
-                .num_columns(2)
-                .spacing(vec2(12.0, 4.0))
-                .min_row_height(18.0)
-                .show(ui, |ui| {
-                    for (title, value) in facts {
-                        // The title keeps its line (a wrapping label in a grid
-                        // column shrinks to a letter per line); the value wraps.
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(title)
-                                    .font(theme::bold(13.0))
-                                    .color(palette.text),
-                            )
-                            .extend(),
+            // Two columns laid out in one pass: titles take the widest
+            // title's width (up to half the card), values wrap in the rest.
+            // An egui Grid learns its column widths over a few frames, and
+            // the card's height changed meanwhile.
+            let title_font = theme::bold(13.0);
+            let widest = facts
+                .iter()
+                .map(|(title, _)| {
+                    ui.painter()
+                        .layout_no_wrap(title.clone(), title_font.clone(), palette.text)
+                        .size()
+                        .x
+                })
+                .fold(0.0_f32, f32::max);
+            let title_width = widest.min(ui.available_width() / 2.0).ceil();
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (i, (title, value)) in facts.iter().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        ui.allocate_ui_with_layout(
+                            vec2(title_width, 18.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(title_width);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(title)
+                                            .font(title_font.clone())
+                                            .color(palette.text),
+                                    )
+                                    .wrap(),
+                                );
+                            },
                         );
-                        text_ui(ui, palette, value, 13.0, false, false);
-                        ui.end_row();
-                    }
+                        ui.vertical(|ui| {
+                            ui.set_min_height(18.0);
+                            text_ui(ui, palette, value, 13.0, false, false);
+                        });
+                    });
                 });
+            }
         }
         Element::Container(children) => {
             for (i, child) in children.iter().enumerate() {

@@ -421,16 +421,33 @@ fn header_line(
 }
 
 /// Lays `add` out against the right edge of `ui`, `inset` points in. Its width is known only
-/// afterwards, so it comes from the frame before; the first frame lays it
-/// out invisibly and asks for one more.
+/// afterwards, so it comes from the frame before; the first time, `add` is
+/// laid out invisibly to measure it, then again in place, so it shows from
+/// its first frame.
 fn right_aligned<R>(
     ui: &mut egui::Ui,
     id: egui::Id,
     max_width: f32,
     inset: f32,
-    add: impl FnOnce(&mut egui::Ui) -> R,
+    mut add: impl FnMut(&mut egui::Ui) -> R,
 ) -> R {
-    let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    let mut known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    if known.is_none() {
+        let mut measure = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(id.with("measure"))
+                .max_rect(egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    vec2(max_width, 0.0),
+                ))
+                .layout(Layout::top_down(Align::Min))
+                .invisible(),
+        );
+        add(&mut measure);
+        let width = measure.min_rect().width();
+        ui.ctx().data_mut(|d| d.insert_temp(id, width));
+        known = Some(width);
+    }
     let right = ui.max_rect().right() - inset;
     let left = right - known.unwrap_or(max_width).min(max_width);
     let mut child = ui.new_child(
@@ -441,9 +458,6 @@ fn right_aligned<R>(
             ))
             .layout(Layout::top_down(Align::Min)),
     );
-    if known.is_none() {
-        child.set_invisible();
-    }
     let inner = add(&mut child);
     let used = child.min_rect();
     if known.is_none_or(|k| (k - used.width()).abs() > 0.5) {
