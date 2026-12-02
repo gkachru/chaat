@@ -442,6 +442,13 @@ fn copy_button(
     let galley = ui.fonts_mut(|f| f.layout_job(layout(code, language, palette)));
     let room = (ui.available_width() - 2.0 * FRAME_PAD - 2.0).max(HEADER_MIN);
     let inner = galley.size().x.max(HEADER_MIN).min(room);
+    // egui decides on a scroll bar from the last frame and slides it in,
+    // which grows the block for several frames. The width is known now.
+    let bar = if galley.size().x > inner + 0.5 {
+        egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+    } else {
+        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+    };
     egui::Frame::new()
         .fill(palette.surface_hover)
         .stroke(Stroke::new(1.0, palette.outline))
@@ -479,6 +486,7 @@ fn copy_button(
                     .id_salt("code-scroll")
                     .max_width(inner)
                     .auto_shrink([true, true])
+                    .scroll_bar_visibility(bar)
                     .show(ui, |ui| {
                         ui.add(egui::Label::new(galley).selectable(true));
                     });
@@ -678,5 +686,43 @@ mod tests {
         assert!(actions.is_empty());
         run(vec![button(false)], &mut actions);
         assert!(matches!(&actions[..], [Action::CopyText(text)] if text == "fn a() {}"));
+    }
+
+    #[test]
+    fn a_block_with_a_long_line_has_its_height_from_the_first_frame() {
+        // Its scroll bar is there at once: a bar that appears a frame later
+        // and slides in would grow the block and move the history.
+        let palette = Palette::dark();
+        let long = format!(
+            "let x = \"{}\";
+let y = 2;",
+            "a".repeat(200)
+        );
+        for code in [long.as_str(), "fn a() {}"] {
+            let ctx = egui::Context::default();
+            crate::ui::install(&ctx, true);
+            let mut heights = Vec::new();
+            for _ in 0..30 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut height = 0.0;
+                let mut output = ctx.run_ui(input, |ui| {
+                    let top = ui.cursor().top();
+                    block(ui, &palette, code, Some("rust"), &mut Vec::new());
+                    height = ui.cursor().top() - top;
+                });
+                output.textures_delta.clear();
+                heights.push(height);
+            }
+            assert!(
+                heights.iter().all(|h| (h - heights[0]).abs() < 0.01),
+                "{heights:?}"
+            );
+        }
     }
 }
