@@ -56,8 +56,8 @@ account's sign-in name.
 Pause silences message toasts, meeting reminders and "notify when
 available" for a while: 1 hour, 2 hours, or until tomorrow at 08:00 local
 time. Use Settings › Notifications › Pause, or the account menu (Pause
-notifications for 1 hour, 2 hours or until tomorrow, then Resume
-notifications). The end time is saved in the settings file, so a pause
+notifications opens a submenu: For 1 hour, For 2 hours, Until tomorrow;
+then Resume notifications). The end time is saved in the settings file, so a pause
 survives a restart. Urgent messages do not get through a pause.
 
 ## Mute

@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::model::{Action, Availability};
 use crate::notify::schedule::PauseFor;
 use crate::theme::{self, Icon};
+use crate::ui::widgets;
 
 /// The avatar's menu: availability and status message. Settings has its own
 /// button in the rail.
@@ -132,31 +133,34 @@ pub(super) fn account_menu(app: &mut App, avatar: &egui::Response) {
                     ui.close();
                 }
             } else {
-                for (label, choice, icon) in [
-                    (
-                        "Pause notifications for 1 hour",
-                        PauseFor::OneHour,
-                        Icon::BellOff,
+                // One row; its choices open beside it on hover.
+                let pause = menu_row(
+                    ui,
+                    &palette,
+                    "Pause notifications",
+                    palette.secondary,
+                    |ui, at| paint_icon(ui, Icon::BellOff, at, palette.secondary),
+                );
+                Icon::ChevronRight.image(palette.secondary, 14.0).paint_at(
+                    ui,
+                    egui::Rect::from_center_size(
+                        egui::pos2(pause.rect.right() - 14.0, pause.rect.center().y),
+                        egui::Vec2::splat(14.0),
                     ),
-                    (
-                        "Pause notifications for 2 hours",
-                        PauseFor::TwoHours,
-                        Icon::BellOff,
-                    ),
-                    (
-                        "Pause notifications until tomorrow",
-                        PauseFor::UntilTomorrow,
-                        Icon::BellOff,
-                    ),
-                ] {
-                    let row = menu_row(ui, &palette, label, palette.secondary, |ui, at| {
-                        paint_icon(ui, icon, at, palette.secondary)
-                    });
-                    if row.clicked() {
-                        actions.push(Action::PauseNotifications(Some(choice)));
-                        ui.close();
+                );
+                egui::containers::menu::SubMenu::new().show(ui, &pause, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (label, choice) in [
+                        ("For 1 hour", PauseFor::OneHour),
+                        ("For 2 hours", PauseFor::TwoHours),
+                        ("Until tomorrow", PauseFor::UntilTomorrow),
+                    ] {
+                        if widgets::menu_item(ui, &palette, Icon::Clock, label) {
+                            actions.push(Action::PauseNotifications(Some(choice)));
+                            ui.close();
+                        }
                     }
-                }
+                });
             }
         });
     app.actions.extend(actions);

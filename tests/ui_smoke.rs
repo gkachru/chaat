@@ -8239,12 +8239,44 @@ fn account_menu_has_pause() {
             h.app.settings.theme = theme;
             h.app.open_account_menu = true;
             h.frames(3);
+            let painted = painted_texts(&h);
             assert!(
-                painted_texts(&h)
-                    .iter()
-                    .any(|t| t == "Pause notifications for 1 hour"),
+                painted.iter().any(|t| t == "Pause notifications"),
                 "the account menu offers Pause at {width}"
             );
+            assert!(
+                !painted.iter().any(|t| t == "For 1 hour"),
+                "the durations wait in a submenu at {width}"
+            );
+            let row = leftmost_text(&h, "Pause notifications").unwrap();
+            h.frame_with(vec![egui::Event::PointerMoved(row)]);
+            h.frames(3);
+            let hour = leftmost_text(&h, "For 1 hour")
+                .unwrap_or_else(|| panic!("hovering Pause opens its submenu at {width}"));
+            for label in ["For 2 hours", "Until tomorrow"] {
+                assert!(has_text(&h, label), "{label} at {width}");
+            }
+            // Beside the menu when the window has room; a 480 point window
+            // has none, so egui keeps it on screen over the menu.
+            let left = |label: &str| find_text(&h, label)[0].pos.x;
+            if width > 480.0 {
+                assert!(
+                    left("For 1 hour") > left("Pause notifications") + 200.0,
+                    "the submenu opens beside the menu at {width}"
+                );
+            }
+            assert!(h.app.settings.notify.paused_until.is_none());
+            // Through the menu, as the pointer would go.
+            h.frame_with(vec![egui::Event::PointerMoved(egui::pos2(
+                hour.x - 20.0,
+                hour.y,
+            ))]);
+            h.click(hour);
+            assert!(
+                h.app.settings.notify.paused_until.is_some(),
+                "For 1 hour pauses notifications at {width}"
+            );
+            assert!(!has_text(&h, "For 1 hour"), "the menu closes");
         }
     }
 }
