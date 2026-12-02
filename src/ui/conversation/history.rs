@@ -179,6 +179,13 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                 .ctx()
                 .data(|d| d.get_temp::<f64>(jumped_id))
                 .is_some_and(|at| time - at < 0.5);
+        // At the end and meant to stay there: lay this frame out from the
+        // end, like an opening frame. egui moves a view stuck to the end
+        // only after drawing it, so a view that just got shorter (the pin
+        // banner arriving) or rows that grew would show a frame out of
+        // place.
+        let anchor_end = open_at_end
+            || (at_end && jump.is_none() && restore.is_none() && !jumping && !person_scrolled);
         let mut anchor = None;
         let mut heights = std::mem::take(&mut view.heights);
         let mut layout = std::mem::take(&mut view.layout);
@@ -202,396 +209,397 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         let mut drawn_offset = 0.0;
         let mut last_shape = first_shape;
         let mut view_clip = egui::Rect::NOTHING;
-        let output = egui::ScrollArea::vertical()
+        // Start at the end this frame will have, as far as it is known:
+        // last frame's content in this frame's view.
+        let content_id = egui::Id::new(("chaat-history-content", key.as_str()));
+        let last_content: Option<f32> = ui.ctx().data(|d| d.get_temp(content_id));
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("history", conversation.key()))
             .auto_shrink([false, false])
-            .stick_to_bottom(jump.is_none())
-            .show(ui, |ui| {
-                if settling.is_some() {
-                    ui.multiply_opacity(0.0);
-                }
-                let clip = ui.clip_rect();
-                // The offset these rows are drawn at.
-                drawn_offset = clip.top() - ui.max_rect().top();
-                view_clip = clip;
-                // Rows outside the clip are not painted, and an opening
-                // frame paints the end rows before moving them into view.
-                if open_at_end {
-                    ui.set_clip_rect(clip.expand2(vec2(0.0, 1.0e6)));
-                }
-                let scroll_spacing = ui.spacing().item_spacing.y;
-                let margin = (clip.height() * 2.0).max(600.0);
-                Frame::new()
-                    .inner_margin(Margin {
-                        left: 16,
-                        // Read ticks take part of this margin's place,
-                        // clear of the scroll bar (14 points when pointed at).
-                        right: if ticks { 14 } else { 20 },
-                        top: 12,
-                        // The typing line floats here, over the history.
-                        bottom: if typing_room {
-                            super::typing_line::ROOM
-                        } else {
-                            12
+            .stick_to_bottom(jump.is_none());
+        if anchor_end
+            && !open_at_end
+            && let Some(content) = last_content
+        {
+            scroll = scroll.vertical_scroll_offset((content - ui.available_height()).max(0.0));
+        }
+        let output = scroll.show(ui, |ui| {
+            if settling.is_some() {
+                ui.multiply_opacity(0.0);
+            }
+            let clip = ui.clip_rect();
+            // The offset these rows are drawn at.
+            drawn_offset = clip.top() - ui.max_rect().top();
+            view_clip = clip;
+            // Rows outside the clip are not painted, and an opening
+            // frame paints the end rows before moving them into view.
+            if open_at_end {
+                ui.set_clip_rect(clip.expand2(vec2(0.0, 1.0e6)));
+            }
+            let scroll_spacing = ui.spacing().item_spacing.y;
+            let margin = (clip.height() * 2.0).max(600.0);
+            Frame::new()
+                .inner_margin(Margin {
+                    left: 16,
+                    // Read ticks take part of this margin's place,
+                    // clear of the scroll bar (14 points when pointed at).
+                    right: if ticks { 14 } else { 20 },
+                    top: 12,
+                    // The typing line floats here, over the history.
+                    bottom: if typing_room {
+                        super::typing_line::ROOM
+                    } else {
+                        12
+                    },
+                })
+                .show(ui, |ui| {
+                    let width = ui.available_width();
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    // A new width measures every row again, and the
+                    // estimates above the view would move it. Away
+                    // from the end, keep the first visible row where
+                    // it was; at the end, egui keeps the end.
+                    if restore.is_none()
+                        && !at_end
+                        && layout.resized(width, theme::font_revision(ui.ctx()))
+                    {
+                        restore = previous_anchor.clone();
+                    }
+                    // Where the first visible row sits in the content,
+                    // independent of scrolling: when it moves, rows
+                    // above it changed height.
+                    let content_top = ui.cursor().top();
+                    let anchor_y_id = egui::Id::new(("chaat-history-anchor-y", conversation.key()));
+                    let previous_y: Option<(String, f32)> =
+                        ui.ctx().data(|d| d.get_temp(anchor_y_id));
+                    let mut anchor_y: Option<(String, f32)> = None;
+                    // Where last frame's first visible row is now.
+                    let mut moved_y: Option<f32> = None;
+                    if more {
+                        ui.vertical_centered(|ui| {
+                            let response =
+                                widgets::secondary_button(ui, &palette, "Load earlier messages");
+                            widgets::on_click(
+                                &response,
+                                &mut actions,
+                                Action::LoadOlder(conversation.clone()),
+                            );
+                            // Reaching the top loads more on its own.
+                            if ui.is_rect_visible(response.rect)
+                                && !app_ro.loading.contains(&crate::sync::Resource::Messages(
+                                    conversation.clone(),
+                                ))
+                                && ui.input(|i| i.smooth_scroll_delta.y > 0.0)
+                            {
+                                actions.push(Action::LoadOlder(conversation.clone()));
+                            }
+                        });
+                        ui.add_space(12.0);
+                    }
+                    let hidden: HashSet<&str> = hidden_recording_events(&messages)
+                        .into_iter()
+                        .map(|index| messages[index].id.as_str())
+                        .collect();
+                    layout.prepare(
+                        &messages,
+                        width,
+                        theme::font_revision(ui.ctx()),
+                        channel,
+                        &mut heights,
+                        |message, grouped| {
+                            if hidden.contains(message.id.as_str()) {
+                                0.0
+                            } else {
+                                estimate(message, width, grouped)
+                            }
                         },
-                    })
-                    .show(ui, |ui| {
-                        let width = ui.available_width();
-                        ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        // A new width measures every row again, and the
-                        // estimates above the view would move it. Away
-                        // from the end, keep the first visible row where
-                        // it was; at the end, egui keeps the end.
-                        if restore.is_none()
-                            && !at_end
-                            && layout.resized(width, theme::font_revision(ui.ctx()))
+                    );
+                    let origin = ui.cursor().top();
+                    // An opening frame lays out the rows at the end,
+                    // where the view is about to be, not those at the
+                    // top where a new scroll area starts.
+                    let visible = if anchor_end {
+                        let end = layout.total();
+                        layout.visible(end - clip.height() - margin, end + margin)
+                    } else {
+                        layout.visible(
+                            clip.top() - origin - margin,
+                            clip.bottom() - origin + margin,
+                        )
+                    };
+                    let target_id = jump.as_ref().or_else(|| restore.as_ref().map(|(id, _)| id));
+                    let target_index =
+                        target_id.and_then(|id| messages.iter().position(|m| &m.id == id));
+                    let mut ranges = vec![visible];
+                    if let Some(index) = target_index {
+                        ranges.push(index..index + 1);
+                    }
+                    ranges.sort_by_key(|range| range.start);
+                    let mut end = 0;
+                    for range in ranges {
+                        let start = range.start.max(end);
+                        if start >= range.end {
+                            continue;
+                        }
+                        let skipped = layout.prefix(start) - (ui.cursor().top() - origin);
+                        if skipped > 0.0 {
+                            ui.add_space(skipped);
+                        }
+                        for (index, message) in
+                            messages.iter().enumerate().take(range.end).skip(start)
                         {
-                            restore = previous_anchor.clone();
-                        }
-                        // Where the first visible row sits in the content,
-                        // independent of scrolling: when it moves, rows
-                        // above it changed height.
-                        let content_top = ui.cursor().top();
-                        let anchor_y_id =
-                            egui::Id::new(("chaat-history-anchor-y", conversation.key()));
-                        let previous_y: Option<(String, f32)> =
-                            ui.ctx().data(|d| d.get_temp(anchor_y_id));
-                        let mut anchor_y: Option<(String, f32)> = None;
-                        // Where last frame's first visible row is now.
-                        let mut moved_y: Option<f32> = None;
-                        if more {
-                            ui.vertical_centered(|ui| {
-                                let response = widgets::secondary_button(
-                                    ui,
-                                    &palette,
-                                    "Load earlier messages",
-                                );
-                                widgets::on_click(
-                                    &response,
-                                    &mut actions,
-                                    Action::LoadOlder(conversation.clone()),
-                                );
-                                // Reaching the top loads more on its own.
-                                if ui.is_rect_visible(response.rect)
-                                    && !app_ro.loading.contains(&crate::sync::Resource::Messages(
-                                        conversation.clone(),
-                                    ))
-                                    && ui.input(|i| i.smooth_scroll_delta.y > 0.0)
-                                {
-                                    actions.push(Action::LoadOlder(conversation.clone()));
-                                }
-                            });
-                            ui.add_space(12.0);
-                        }
-                        let hidden: HashSet<&str> = hidden_recording_events(&messages)
-                            .into_iter()
-                            .map(|index| messages[index].id.as_str())
-                            .collect();
-                        layout.prepare(
-                            &messages,
-                            width,
-                            theme::font_revision(ui.ctx()),
-                            channel,
-                            &mut heights,
-                            |message, grouped| {
-                                if hidden.contains(message.id.as_str()) {
-                                    0.0
-                                } else {
-                                    estimate(message, width, grouped)
-                                }
-                            },
-                        );
-                        let origin = ui.cursor().top();
-                        // An opening frame lays out the rows at the end,
-                        // where the view is about to be, not those at the
-                        // top where a new scroll area starts.
-                        let visible = if open_at_end {
-                            let end = layout.total();
-                            layout.visible(end - clip.height() - margin, end + margin)
-                        } else {
-                            layout.visible(
-                                clip.top() - origin - margin,
-                                clip.bottom() - origin + margin,
-                            )
-                        };
-                        let target_id =
-                            jump.as_ref().or_else(|| restore.as_ref().map(|(id, _)| id));
-                        let target_index =
-                            target_id.and_then(|id| messages.iter().position(|m| &m.id == id));
-                        let mut ranges = vec![visible];
-                        if let Some(index) = target_index {
-                            ranges.push(index..index + 1);
-                        }
-                        ranges.sort_by_key(|range| range.start);
-                        let mut end = 0;
-                        for range in ranges {
-                            let start = range.start.max(end);
-                            if start >= range.end {
+                            let (new_day, grouped) = layout.flags(index);
+                            if new_day {
+                                day_divider(ui, app_ro, message.created, now);
+                            }
+                            let top = ui.cursor().top();
+                            // The divider is part of the row's measured
+                            // height, and starts a new group.
+                            let grouped = if divider == Some(index) {
+                                unread_divider(ui, &palette);
+                                false
+                            } else {
+                                grouped
+                            };
+                            if hidden.contains(message.id.as_str()) {
+                                // Nothing to draw, nothing to measure.
+                                heights.insert(message.id.clone(), 0.0);
+                                layout.measure(index, 0.0);
                                 continue;
                             }
-                            let skipped = layout.prefix(start) - (ui.cursor().top() - origin);
-                            if skipped > 0.0 {
-                                ui.add_space(skipped);
-                            }
-                            for (index, message) in
-                                messages.iter().enumerate().take(range.end).skip(start)
-                            {
-                                let (new_day, grouped) = layout.flags(index);
-                                if new_day {
-                                    day_divider(ui, app_ro, message.created, now);
-                                }
-                                let top = ui.cursor().top();
-                                // The divider is part of the row's measured
-                                // height, and starts a new group.
-                                let grouped = if divider == Some(index) {
-                                    unread_divider(ui, &palette);
-                                    false
-                                } else {
-                                    grouped
-                                };
-                                if hidden.contains(message.id.as_str()) {
-                                    // Nothing to draw, nothing to measure.
-                                    heights.insert(message.id.clone(), 0.0);
-                                    layout.measure(index, 0.0);
-                                    continue;
-                                }
-                                let (rect, bubble) = if channel {
-                                    let rect = thread_card(
-                                        ui,
-                                        app_ro,
-                                        conversation,
-                                        message,
-                                        &me,
-                                        now,
-                                        expanded.contains(&message.id),
-                                        &mut actions,
-                                    );
-                                    (rect, None)
-                                } else {
-                                    let (rect, bubble) = message_row(
-                                        ui,
-                                        app_ro,
-                                        conversation,
-                                        message,
-                                        &me,
-                                        grouped,
-                                        super::message::flash_strength(ui.ctx(), &message.id),
-                                        width,
-                                        &mut actions,
-                                    );
-                                    (rect, Some(bubble))
-                                };
-                                let measured = ui.cursor().top() - top;
-                                heights.insert(message.id.clone(), measured);
-                                layout.measure(index, measured);
-                                if jump.as_deref() == Some(message.id.as_str()) {
-                                    super::message::start_flash(ui.ctx(), &message.id);
-                                    // In an opening chat, at once: it is
-                                    // hidden while it settles, and a glide
-                                    // from the top would cross the history.
-                                    if opening {
-                                        ui.scroll_to_rect_animation(
-                                            rect,
-                                            Some(Align::Center),
-                                            egui::style::ScrollAnimation::none(),
-                                        );
-                                    } else {
-                                        ui.scroll_to_rect(rect, Some(Align::Center));
-                                    }
-                                }
-                                if let Some((id, offset)) = &restore
-                                    && id == &message.id
-                                {
+                            let (rect, bubble) = if channel {
+                                let rect = thread_card(
+                                    ui,
+                                    app_ro,
+                                    conversation,
+                                    message,
+                                    &me,
+                                    now,
+                                    expanded.contains(&message.id),
+                                    &mut actions,
+                                );
+                                (rect, None)
+                            } else {
+                                let (rect, bubble) = message_row(
+                                    ui,
+                                    app_ro,
+                                    conversation,
+                                    message,
+                                    &me,
+                                    grouped,
+                                    super::message::flash_strength(ui.ctx(), &message.id),
+                                    width,
+                                    &mut actions,
+                                );
+                                (rect, Some(bubble))
+                            };
+                            let measured = ui.cursor().top() - top;
+                            heights.insert(message.id.clone(), measured);
+                            layout.measure(index, measured);
+                            if jump.as_deref() == Some(message.id.as_str()) {
+                                super::message::start_flash(ui.ctx(), &message.id);
+                                // In an opening chat, at once: it is
+                                // hidden while it settles, and a glide
+                                // from the top would cross the history.
+                                if opening {
                                     ui.scroll_to_rect_animation(
-                                        egui::Rect::from_min_size(
-                                            // ScrollArea adds item spacing to an
-                                            // aligned target; cancel that here.
-                                            rect.min - vec2(0.0, *offset - scroll_spacing),
-                                            vec2(1.0, clip.height()),
-                                        ),
-                                        Some(Align::TOP),
+                                        rect,
+                                        Some(Align::Center),
                                         egui::style::ScrollAnimation::none(),
                                     );
-                                }
-                                // Only while it is still in view: after a
-                                // jump elsewhere it no longer matters.
-                                if previous_y.as_ref().is_some_and(|(id, _)| id == &message.id)
-                                    && rect.bottom() >= clip.top()
-                                    && rect.top() <= clip.bottom()
-                                {
-                                    moved_y = Some(rect.top() - content_top);
-                                }
-                                if anchor.is_none()
-                                    && rect.bottom() >= clip.top()
-                                    && rect.top() <= clip.bottom()
-                                {
-                                    anchor = Some((message.id.clone(), rect.top() - clip.top()));
-                                    anchor_y = Some((message.id.clone(), rect.top() - content_top));
-                                }
-                                if !message.system && !message.deleted {
-                                    // The toolbar, and its menu while open,
-                                    // keep their message hovered.
-                                    let keep =
-                                        previous_hover.as_ref().is_some_and(|(id, toolbar)| {
-                                            id == &message.id
-                                                && (menu_open
-                                                    || pointer.is_some_and(|p| toolbar.contains(p)))
-                                        });
-                                    let kept = hovered.is_some_and(|(i, ..)| {
-                                        menu_open
-                                            && previous_hover
-                                                .as_ref()
-                                                .is_some_and(|(id, _)| id == &messages[i].id)
-                                    });
-                                    if keep
-                                        || (!kept
-                                            && pointer.is_some_and(|p| {
-                                                // In chats only the bubble itself.
-                                                bubble.unwrap_or(rect).contains(p)
-                                                    && clip.contains(p)
-                                            }))
-                                    {
-                                        hovered = Some((
-                                            index,
-                                            rect,
-                                            bubble.unwrap_or(rect),
-                                            message.is_from(&me),
-                                        ));
-                                    }
+                                } else {
+                                    ui.scroll_to_rect(rect, Some(Align::Center));
                                 }
                             }
-                            end = range.end;
-                        }
-                        let remaining = layout.total() - (ui.cursor().top() - origin);
-                        if remaining > 0.0 {
-                            ui.add_space(remaining);
-                        }
-                        ui.add_space(4.0);
-                        // A row above the view grew or shrank (an image
-                        // arrived, a message was edited, the earlier-messages
-                        // button went): scroll by the same amount so the
-                        // rows being read stay still. At the end, egui keeps
-                        // the end instead.
-                        // A jump scrolls with an animation (up to 0.3 s);
-                        // correcting during it would stop it short.
-                        let jumped_id = egui::Id::new(("chaat-history-jumped", conversation.key()));
-                        let time = ui.input(|i| i.time);
-                        if jump.is_some() {
-                            ui.ctx().data_mut(|d| d.insert_temp(jumped_id, time));
-                        }
-                        let settling = ui
-                            .ctx()
-                            .data(|d| d.get_temp::<f64>(jumped_id))
-                            .is_some_and(|at| time - at < 0.5);
-                        if let (Some((_, y0)), Some(y1)) = (&previous_y, moved_y)
-                            && (y1 - y0).abs() > 0.5
-                            && restore.is_none()
-                            && jump.is_none()
-                            && !settling
-                            && !at_end
-                            && !scroll_to_end
-                        {
-                            ui.scroll_with_delta_animation(
-                                vec2(0.0, y0 - y1),
-                                egui::style::ScrollAnimation::none(),
-                            );
-                        }
-                        ui.ctx().data_mut(|d| {
-                            if let Some(value) = anchor_y {
-                                d.insert_temp(anchor_y_id, value);
-                            } else {
-                                d.remove::<(String, f32)>(anchor_y_id);
-                            }
-                        });
-                        // The bar waits until the pointer rests on a
-                        // message, so scrolling past bubbles shows nothing.
-                        // A bar already showing stays.
-                        let since_id = egui::Id::new(("chaat-hover-since", conversation.key()));
-                        let now = ui.input(|i| i.time);
-                        let scrolling = ui.input(|i| i.smooth_scroll_delta.y != 0.0);
-                        let hovered = hovered.filter(|(index, ..)| {
-                            let id = &messages[*index].id;
-                            if !scrolling
-                                && previous_hover
-                                    .as_ref()
-                                    .is_some_and(|(shown, _)| shown == id)
+                            if let Some((id, offset)) = &restore
+                                && id == &message.id
                             {
-                                return true;
+                                ui.scroll_to_rect_animation(
+                                    egui::Rect::from_min_size(
+                                        // ScrollArea adds item spacing to an
+                                        // aligned target; cancel that here.
+                                        rect.min - vec2(0.0, *offset - scroll_spacing),
+                                        vec2(1.0, clip.height()),
+                                    ),
+                                    Some(Align::TOP),
+                                    egui::style::ScrollAnimation::none(),
+                                );
                             }
-                            let since: Option<(String, f64)> =
-                                ui.ctx().data(|d| d.get_temp(since_id));
-                            match since {
-                                Some((resting, at)) if &resting == id && !scrolling => {
-                                    let waited = now - at;
-                                    if waited < HOVER_DELAY {
-                                        ui.ctx().request_repaint_after(
-                                            std::time::Duration::from_secs_f64(
-                                                HOVER_DELAY - waited,
-                                            ),
-                                        );
-                                    }
-                                    waited >= HOVER_DELAY
-                                }
-                                _ => {
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(since_id, (id.clone(), now));
-                                    });
-                                    ui.ctx().request_repaint_after(
-                                        std::time::Duration::from_secs_f64(HOVER_DELAY),
-                                    );
-                                    false
+                            // Only while it is still in view: after a
+                            // jump elsewhere it no longer matters.
+                            if previous_y.as_ref().is_some_and(|(id, _)| id == &message.id)
+                                && rect.bottom() >= clip.top()
+                                && rect.top() <= clip.bottom()
+                            {
+                                moved_y = Some(rect.top() - content_top);
+                            }
+                            if anchor.is_none()
+                                && rect.bottom() >= clip.top()
+                                && rect.top() <= clip.bottom()
+                            {
+                                anchor = Some((message.id.clone(), rect.top() - clip.top()));
+                                anchor_y = Some((message.id.clone(), rect.top() - content_top));
+                            }
+                            if !message.system && !message.deleted {
+                                // The toolbar, and its menu while open,
+                                // keep their message hovered.
+                                let keep = previous_hover.as_ref().is_some_and(|(id, toolbar)| {
+                                    id == &message.id
+                                        && (menu_open
+                                            || pointer.is_some_and(|p| toolbar.contains(p)))
+                                });
+                                let kept = hovered.is_some_and(|(i, ..)| {
+                                    menu_open
+                                        && previous_hover
+                                            .as_ref()
+                                            .is_some_and(|(id, _)| id == &messages[i].id)
+                                });
+                                if keep
+                                    || (!kept
+                                        && pointer.is_some_and(|p| {
+                                            // In chats only the bubble itself.
+                                            bubble.unwrap_or(rect).contains(p) && clip.contains(p)
+                                        }))
+                                {
+                                    hovered = Some((
+                                        index,
+                                        rect,
+                                        bubble.unwrap_or(rect),
+                                        message.is_from(&me),
+                                    ));
                                 }
                             }
-                        });
-                        if let Some((index, rect, anchor, mine)) = &hovered {
-                            let message = &messages[*index];
-                            let id = &message.id;
-                            let toolbar = hover_toolbar(
-                                ui,
-                                app_ro,
-                                conversation,
-                                id,
-                                Some(message),
-                                Placement {
-                                    row: *rect,
-                                    bubble: (!channel).then_some(*anchor),
-                                },
-                                *mine,
-                                menu_id,
-                                &mut actions,
-                            );
-                            ui.ctx()
-                                .data_mut(|d| d.insert_temp(hover_id, (id.clone(), toolbar)));
+                        }
+                        end = range.end;
+                    }
+                    let remaining = layout.total() - (ui.cursor().top() - origin);
+                    if remaining > 0.0 {
+                        ui.add_space(remaining);
+                    }
+                    ui.add_space(4.0);
+                    // A row above the view grew or shrank (an image
+                    // arrived, a message was edited, the earlier-messages
+                    // button went): scroll by the same amount so the
+                    // rows being read stay still. At the end, egui keeps
+                    // the end instead.
+                    // A jump scrolls with an animation (up to 0.3 s);
+                    // correcting during it would stop it short.
+                    let jumped_id = egui::Id::new(("chaat-history-jumped", conversation.key()));
+                    let time = ui.input(|i| i.time);
+                    if jump.is_some() {
+                        ui.ctx().data_mut(|d| d.insert_temp(jumped_id, time));
+                    }
+                    let settling = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<f64>(jumped_id))
+                        .is_some_and(|at| time - at < 0.5);
+                    if let (Some((_, y0)), Some(y1)) = (&previous_y, moved_y)
+                        && (y1 - y0).abs() > 0.5
+                        && restore.is_none()
+                        && jump.is_none()
+                        && !settling
+                        && !at_end
+                        && !scroll_to_end
+                    {
+                        ui.scroll_with_delta_animation(
+                            vec2(0.0, y0 - y1),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                    }
+                    ui.ctx().data_mut(|d| {
+                        if let Some(value) = anchor_y {
+                            d.insert_temp(anchor_y_id, value);
                         } else {
-                            ui.ctx()
-                                .data_mut(|d| d.remove::<(String, egui::Rect)>(hover_id));
+                            d.remove::<(String, f32)>(anchor_y_id);
                         }
                     });
-                if scroll_to_end && jump.is_none() {
-                    // Aim at the very end of the content, bottom margin
-                    // included, and a little past it: egui clamps the
-                    // offset to its maximum, and only an offset exactly
-                    // there turns stick_to_bottom on, which then follows
-                    // the messages Graph adds after the cached ones.
-                    // ScrollArea adds item spacing to an aligned target;
-                    // cancel that here.
-                    let bottom = ui.min_rect().bottom() - scroll_spacing + 0.5;
-                    ui.scroll_to_rect_animation(
-                        egui::Rect::from_min_max(
-                            egui::pos2(ui.min_rect().left(), bottom - 1.0),
-                            egui::pos2(ui.min_rect().left() + 1.0, bottom),
-                        ),
-                        Some(Align::BOTTOM),
-                        egui::style::ScrollAnimation::none(),
-                    );
-                }
-                // The rows end here; the scroll bar and fades come after.
-                last_shape = ui.ctx().graphics(|g| {
-                    g.get(layer)
-                        .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+                    // The bar waits until the pointer rests on a
+                    // message, so scrolling past bubbles shows nothing.
+                    // A bar already showing stays.
+                    let since_id = egui::Id::new(("chaat-hover-since", conversation.key()));
+                    let now = ui.input(|i| i.time);
+                    let scrolling = ui.input(|i| i.smooth_scroll_delta.y != 0.0);
+                    let hovered = hovered.filter(|(index, ..)| {
+                        let id = &messages[*index].id;
+                        if !scrolling
+                            && previous_hover
+                                .as_ref()
+                                .is_some_and(|(shown, _)| shown == id)
+                        {
+                            return true;
+                        }
+                        let since: Option<(String, f64)> = ui.ctx().data(|d| d.get_temp(since_id));
+                        match since {
+                            Some((resting, at)) if &resting == id && !scrolling => {
+                                let waited = now - at;
+                                if waited < HOVER_DELAY {
+                                    ui.ctx().request_repaint_after(
+                                        std::time::Duration::from_secs_f64(HOVER_DELAY - waited),
+                                    );
+                                }
+                                waited >= HOVER_DELAY
+                            }
+                            _ => {
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(since_id, (id.clone(), now));
+                                });
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_secs_f64(
+                                        HOVER_DELAY,
+                                    ));
+                                false
+                            }
+                        }
+                    });
+                    if let Some((index, rect, anchor, mine)) = &hovered {
+                        let message = &messages[*index];
+                        let id = &message.id;
+                        let toolbar = hover_toolbar(
+                            ui,
+                            app_ro,
+                            conversation,
+                            id,
+                            Some(message),
+                            Placement {
+                                row: *rect,
+                                bubble: (!channel).then_some(*anchor),
+                            },
+                            *mine,
+                            menu_id,
+                            &mut actions,
+                        );
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(hover_id, (id.clone(), toolbar)));
+                    } else {
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<(String, egui::Rect)>(hover_id));
+                    }
                 });
+            if scroll_to_end && jump.is_none() {
+                // Aim at the very end of the content, bottom margin
+                // included, and a little past it: egui clamps the
+                // offset to its maximum, and only an offset exactly
+                // there turns stick_to_bottom on, which then follows
+                // the messages Graph adds after the cached ones.
+                // ScrollArea adds item spacing to an aligned target;
+                // cancel that here.
+                let bottom = ui.min_rect().bottom() - scroll_spacing + 0.5;
+                ui.scroll_to_rect_animation(
+                    egui::Rect::from_min_max(
+                        egui::pos2(ui.min_rect().left(), bottom - 1.0),
+                        egui::pos2(ui.min_rect().left() + 1.0, bottom),
+                    ),
+                    Some(Align::BOTTOM),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+            // The rows end here; the scroll bar and fades come after.
+            last_shape = ui.ctx().graphics(|g| {
+                g.get(layer)
+                    .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
             });
+        });
         // At the end last frame and still meant to be: snap to it. egui
         // follows growing content only from an offset exactly at the end,
         // so a view that settled a fraction of a point short would let a
@@ -602,7 +610,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         // An opening frame: its rows were measured where they are, so the
         // end is now known exactly. Move what was painted to show the end
         // and keep that offset, so the chat appears once, in place.
-        if open_at_end {
+        if anchor_end {
             let shift = drawn_offset - max_offset;
             if shift.abs() > 0.01 {
                 ui.ctx().graphics_mut(|g| {
@@ -629,6 +637,8 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             offset = max_offset;
             ui.ctx().request_repaint();
         }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(content_id, output.content_size.y));
         // Whether the view sits at the end, for the next frame.
         let at_end = offset + output.inner_rect.height() >= output.content_size.y - 2.0;
         ui.ctx().data_mut(|d| d.insert_temp(at_end_id, at_end));

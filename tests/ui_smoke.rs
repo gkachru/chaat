@@ -9972,3 +9972,37 @@ four"
         }
     }
 }
+
+#[test]
+fn the_pins_banner_arriving_moves_no_message() {
+    // egui moves a view stuck to the end only after drawing it, so the
+    // frame the banner takes its 34 points would draw the rows that much
+    // too low. The bottom rows stay put in every frame.
+    let launch = ConversationId::Chat("19:demo-launch@thread.v2".into());
+    let mut h = Harness::new();
+    h.size.y = 600.0;
+    let pins = h.app.pins.remove("19:demo-launch@thread.v2").unwrap();
+    h.act(Action::OpenConversation(launch));
+    h.frames(10);
+    let lowest = |h: &Harness| {
+        let (own, others) = bubbles(h);
+        own.into_iter()
+            .chain(others)
+            .map(|r| r.bottom())
+            .fold(f32::MIN, f32::max)
+    };
+    let before = lowest(&h);
+    h.app.pins.insert("19:demo-launch@thread.v2".into(), pins);
+    for frame in 0..6 {
+        h.frames(1);
+        assert_eq!(lowest(&h), before, "moved at frame {frame}");
+    }
+    assert!(has_text(&h, "Unpin"), "the banner shows");
+    // A shorter window keeps the newest message where it was, too.
+    h.size.y -= 60.0;
+    let before = lowest(&h) - 60.0;
+    for frame in 0..4 {
+        h.frames(1);
+        assert_eq!(lowest(&h), before, "moved at frame {frame} of the resize");
+    }
+}
