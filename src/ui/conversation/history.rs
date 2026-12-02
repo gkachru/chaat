@@ -96,6 +96,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
     app.scroll_to_end = app.scroll_to_end.saturating_sub(1);
 
     let ticks = super::message::shows_ticks(app, conversation);
+    let typing_room = super::typing_line::has_room(app, conversation);
     egui::CentralPanel::no_frame().show(ui, |ui| {
         let Some(view) = app.conversations.get_mut(conversation) else {
             return;
@@ -186,7 +187,12 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
                         // clear of the scroll bar (14 points when pointed at).
                         right: if ticks { 14 } else { 20 },
                         top: 12,
-                        bottom: 12,
+                        // The typing line floats here, over the history.
+                        bottom: if typing_room {
+                            super::typing_line::ROOM
+                        } else {
+                            12
+                        },
                     })
                     .show(ui, |ui| {
                         let width = ui.available_width();
@@ -570,6 +576,7 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
             let seen: Option<String> = ui.ctx().data(|d| d.get_temp(seen_id));
             find::unseen(&messages, seen.as_deref(), &me)
         };
+        super::typing_line::typing_overlay(app_ro, ui, conversation, output.inner_rect);
         find::jump_button(
             ui,
             &palette,

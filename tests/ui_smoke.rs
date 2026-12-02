@@ -9360,6 +9360,7 @@ fn typing_shows_above_the_composer_and_in_the_chat_list() {
                 h.act(Action::OpenConversation(ConversationId::Chat(chat.into())));
                 h.frames(40);
                 let before = composer_y(&h);
+                let history_before = history_bottom(&h);
                 assert!(
                     !repainted_by_typing(&h),
                     "nobody typing: the typing line asks for no repaints"
@@ -9380,6 +9381,17 @@ fn typing_shows_above_the_composer_and_in_the_chat_list() {
                 assert!(
                     (composer_y(&h) - before).abs() < 0.5,
                     "the composer does not move when typing starts"
+                );
+                // The line floats in the history's bottom padding, just
+                // above the composer, below the last message.
+                let line_y = find_text(&h, line)[0].pos.y;
+                assert!(
+                    line_y > history_before && line_y < before,
+                    "the line sits between the history and the composer:                      {history_before} < {line_y} < {before}"
+                );
+                assert!(
+                    (history_bottom_below(&h, line_y) - history_before).abs() < 0.5,
+                    "the history does not move when typing starts"
                 );
                 assert!(
                     repainted_by_typing(&h),
@@ -9415,7 +9427,7 @@ fn the_typing_line_goes_when_the_typer_stops_and_the_window_settles() {
 }
 
 /// The y of the lowest text in the conversation pane above the composer: the
-/// end of the history, which the typing row pushes up.
+/// end of the history, which room for the typing line raises.
 fn history_bottom(h: &Harness) -> f32 {
     let limit = composer_y(h);
     painted_shapes(h)
@@ -9429,8 +9441,21 @@ fn history_bottom(h: &Harness) -> f32 {
         .fold(f32::MIN, f32::max)
 }
 
+/// Like `history_bottom`, ignoring text from `y` down (the typing line).
+fn history_bottom_below(h: &Harness, y: f32) -> f32 {
+    painted_shapes(h)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::epaint::Shape::Text(text) if text.pos.x > 400.0 && text.pos.y < y - 1.0 => {
+                Some(text.pos.y)
+            }
+            _ => None,
+        })
+        .fold(f32::MIN, f32::max)
+}
+
 #[test]
-fn no_row_is_reserved_without_a_typing_plugin() {
+fn no_typing_room_without_a_typing_plugin() {
     let mut with_row = Harness::new();
     chaat::demo::populate_typing_plugin(&mut with_row.app);
     with_row.act(Action::OpenConversation(ConversationId::Chat(
@@ -9445,9 +9470,11 @@ fn no_row_is_reserved_without_a_typing_plugin() {
     )));
     h.frames(40);
     let plain = history_bottom(&h);
+    // The history's bottom padding grows from 12 to 26 points, and no
+    // more: the line floats over it instead of taking its own row.
     assert!(
-        plain - reserved >= 19.5,
-        "the row is reserved only with a plugin: {reserved} vs {plain}"
+        (plain - reserved - 14.0).abs() < 0.5,
+        "room for the line only with a plugin: {reserved} vs {plain}"
     );
     // Typing events from nobody's plugin draw nothing and move nothing.
     chaat::demo::populate_typing(&mut h.app, ADA_CHAT, &["u-ada"]);

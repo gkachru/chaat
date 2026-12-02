@@ -5,10 +5,14 @@ use std::time::Duration;
 use super::*;
 use crate::plugin::registry::Capability;
 
-/// The row is this tall whenever a chat is open and a plugin provides typing
-/// indicators, so the history and the composer do not move when someone starts
-/// or stops typing. Without such a plugin there is no row.
+/// The line's height. While a plugin provides typing indicators, a chat's
+/// history ends this much higher (`ROOM`), so the line floats in the
+/// history's bottom padding and nothing moves when someone starts or stops
+/// typing. Without such a plugin there is no extra padding.
 pub(super) const ROW_HEIGHT: f32 = 20.0;
+/// The history's bottom padding while a typing plugin runs: the line plus
+/// a little air above the composer.
+pub(super) const ROOM: i8 = 26;
 const AVATAR_SIZE: f32 = 16.0;
 const DOT: f32 = 2.0;
 const DOT_STEP: f32 = 6.0;
@@ -21,40 +25,59 @@ fn lit_dot(time: f64) -> usize {
     ((time * 3.0).floor() as i64).rem_euclid(3) as usize
 }
 
-/// Reserves the row for a chat while a typing plugin runs and, when someone types, draws their avatar,
-/// who they are and the moving dots. Channels have no typing.
-pub(super) fn typing_row(app: &App, ui: &mut egui::Ui, conversation: &ConversationId) {
+/// Whether a chat's history leaves room at its bottom for the typing line.
+pub(super) fn has_room(app: &App, conversation: &ConversationId) -> bool {
+    matches!(conversation, ConversationId::Chat(_))
+        && app.owner_of(Capability::TypingIndicators).is_some()
+}
+
+/// When someone types, draws their avatar, who they are and the moving dots
+/// over the bottom of the history (`area`, its visible rect), on a pill in
+/// the window color so messages scrolling behind it stay out of the way.
+/// Channels have no typing.
+pub(super) fn typing_overlay(
+    app: &App,
+    ui: &mut egui::Ui,
+    conversation: &ConversationId,
+    area: egui::Rect,
+) {
     let ConversationId::Chat(chat) = conversation else {
         return;
     };
-    if app.owner_of(Capability::TypingIndicators).is_none() {
+    if !has_room(app, conversation) {
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
     let typers = app.typing_names(chat);
     let Some((first_user, _)) = typers.first() else {
         return;
     };
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
     let palette = app.palette;
     let names: Vec<String> = typers.iter().map(|(_, name)| name.clone()).collect();
     let line = crate::typing::typing_line(&names);
-    let mut row = ui.new_child(
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(area.left() + 10.0, area.bottom() - ROW_HEIGHT - 4.0),
+        egui::pos2(area.right() - 10.0, area.bottom() - 4.0),
+    );
+    let mut pill = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    row.spacing_mut().item_spacing.x = 6.0;
-    widgets::avatar(
-        &mut row,
-        app,
-        Some(first_user),
-        &typers[0].1,
-        AVATAR_SIZE,
-        false,
-    );
+    Frame::new()
+        .fill(palette.window)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(6, 0))
+        .show(&mut pill, |row| {
+            row.set_height(ROW_HEIGHT);
+            row.spacing_mut().item_spacing.x = 6.0;
+            typing_content(app, row, first_user, &typers[0].1, line);
+        });
+}
+
+/// The avatar, the line and the three dots.
+fn typing_content(app: &App, row: &mut egui::Ui, first_user: &str, first_name: &str, line: String) {
+    let palette = app.palette;
+    widgets::avatar(row, app, Some(first_user), first_name, AVATAR_SIZE, false);
     row.add(
         egui::Label::new(
             egui::RichText::new(line)
