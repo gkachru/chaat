@@ -199,6 +199,10 @@ impl Default for CallSettings {
     }
 }
 
+/// The window's last normal size and place, in logical pixels (egui points
+/// at a zoom factor of 1), and whether it was maximized. This is the only
+/// window geometry Chaat keeps: eframe's own `window.ron` also saved a
+/// minimized window's size, which reopened Chaat as a tiny window.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeometry {
     pub width: f32,
@@ -206,6 +210,30 @@ pub struct WindowGeometry {
     pub x: Option<f32>,
     pub y: Option<f32>,
     pub maximized: bool,
+}
+
+impl WindowGeometry {
+    /// The shared geometry, which skips minimized and full-screen windows
+    /// and ignores values out of any sane range.
+    pub fn shared(geometry: Option<Self>) -> fastframe_shell::window::Geometry {
+        geometry.map_or_else(Default::default, |g| fastframe_shell::window::Geometry {
+            size: Some([g.width, g.height]),
+            position: g.x.zip(g.y).map(|(x, y)| [x, y]),
+            maximized: g.maximized,
+        })
+    }
+
+    /// The settings form of `geometry`, or `None` while it has no size.
+    pub fn from_shared(geometry: fastframe_shell::window::Geometry) -> Option<Self> {
+        let [width, height] = geometry.size?;
+        Some(Self {
+            width,
+            height,
+            x: geometry.position.map(|p| p[0]),
+            y: geometry.position.map(|p| p[1]),
+            maximized: geometry.maximized,
+        })
+    }
 }
 
 impl Default for Settings {
@@ -371,6 +399,33 @@ pub fn is_guid(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_geometry_round_trips_through_the_shared_one() {
+        let saved = super::WindowGeometry {
+            width: 1424.0,
+            height: 1082.0,
+            x: Some(862.0),
+            y: Some(189.0),
+            maximized: true,
+        };
+        let shared = super::WindowGeometry::shared(Some(saved));
+        assert_eq!(super::WindowGeometry::from_shared(shared), Some(saved));
+
+        let unplaced = super::WindowGeometry {
+            x: None,
+            y: None,
+            ..saved
+        };
+        let shared = super::WindowGeometry::shared(Some(unplaced));
+        assert_eq!(shared.position, None);
+        assert_eq!(super::WindowGeometry::from_shared(shared), Some(unplaced));
+
+        assert_eq!(
+            super::WindowGeometry::from_shared(super::WindowGeometry::shared(None)),
+            None
+        );
+    }
+
     #[test]
     fn unified_only_defaults_false() {
         let s: super::Settings = serde_json::from_str("{}").unwrap();

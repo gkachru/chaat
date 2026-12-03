@@ -77,7 +77,6 @@ fn main() -> eframe::Result<()> {
     // Windows and Linux: Chaat's own title bar unless the person turned it off.
     fastframe_titlebar::init();
     fastframe_titlebar::set_enabled(settings.custom_titlebar);
-    let geometry = settings.window;
     let mut app = App::new(dirs.clone(), settings, waker.clone(), false);
     app.attach_service(chaat::backend::Backend::spawn(dirs.clone(), waker.clone()));
     app.onboarding_forced = chaat::app::onboarding_forced_by_env();
@@ -106,10 +105,13 @@ fn main() -> eframe::Result<()> {
         .start_hidden(start_hidden)
         .idle(fastframe_tray::idle)
         .run(|lease| {
-            let mut viewport = egui::ViewportBuilder::default()
+            // The latest geometry, also when the window reopens from the tray.
+            let geometry =
+                lease.peek(|app| chaat::settings::WindowGeometry::shared(app.settings.window));
+            let viewport = egui::ViewportBuilder::default()
                 .with_title("Chaat")
                 .with_app_id("chaat")
-                .with_inner_size(geometry.map_or([1240.0, 800.0], |g| [g.width, g.height]))
+                .with_inner_size([1240.0, 800.0])
                 .with_min_inner_size([720.0, 480.0])
                 .with_icon(chaat::platform::window_icon())
                 // macOS: Chaat draws its own title bar under the traffic lights.
@@ -117,14 +119,13 @@ fn main() -> eframe::Result<()> {
                 .with_decorations(!fastframe_titlebar::enabled())
                 .with_titlebar_shown(false)
                 .with_title_shown(false);
-            if let Some(g) = geometry
-                && let (Some(x), Some(y)) = (g.x, g.y)
-            {
-                viewport = viewport.with_position([x, y]);
-            }
+            let viewport = geometry.apply(viewport);
             let options = eframe::NativeOptions {
                 viewport,
-                persist_window: true,
+                // Chaat keeps the window's geometry in its settings. eframe's
+                // own copy also saves a minimized window, and its size wins
+                // over the builder's, which opened Chaat tiny.
+                persist_window: false,
                 persistence_path: persistence.clone(),
                 ..Default::default()
             };
@@ -149,6 +150,7 @@ fn main() -> eframe::Result<()> {
                     Ok(Box::new(Window {
                         pacing: chaat::pacing::FramePacer::new(cc),
                         app,
+                        geometry,
                         recovery_checked: false,
                         paste_input: chaat::clipboard::PasteInput::default(),
                         scrolling: fastframe_scroll::Scrolling::default(),
@@ -168,6 +170,8 @@ fn main() -> eframe::Result<()> {
 struct Window {
     pacing: chaat::pacing::FramePacer,
     app: fastframe_shell::Held<App>,
+    /// The window's last normal size and place, saved in the settings.
+    geometry: fastframe_shell::window::Geometry,
     recovery_checked: bool,
     paste_input: chaat::clipboard::PasteInput,
     scrolling: fastframe_scroll::Scrolling,
@@ -213,6 +217,20 @@ impl eframe::App for Window {
         if app.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // Remember the window's size and place; a minimized or full-screen
+        // window is skipped. Not while docked beside a call: the next start
+        // gets the full size.
+        if app.docked.is_none() {
+            self.geometry.remember(ctx);
+            let geometry = chaat::settings::WindowGeometry::from_shared(self.geometry);
+            if geometry.is_some()
+                && app.settings.window != geometry
+                && !ctx.input(|i| i.pointer.any_down())
+            {
+                app.settings.window = geometry;
+                app.mark_settings_dirty();
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -246,31 +264,6 @@ impl eframe::App for Window {
                 println!("first frame after {} ms", elapsed.as_millis());
                 app.quit_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        // Remember the window's size and place.
-        let (size, position, maximized) = ctx.input(|i| {
-            let viewport = i.viewport();
-            (
-                viewport.inner_rect.map(|r| r.size()),
-                viewport.outer_rect.map(|r| r.min),
-                viewport.maximized.unwrap_or(false),
-            )
-        });
-        // Not while docked beside a call: the next start gets the full size.
-        if let Some(size) = size
-            && app.docked.is_none()
-        {
-            let geometry = chaat::settings::WindowGeometry {
-                width: size.x,
-                height: size.y,
-                x: position.map(|p| p.x),
-                y: position.map(|p| p.y),
-                maximized,
-            };
-            if app.settings.window != Some(geometry) && !ctx.input(|i| i.pointer.any_down()) {
-                app.settings.window = Some(geometry);
-                app.mark_settings_dirty();
             }
         }
     }
