@@ -150,9 +150,12 @@ pub(super) fn history(app: &mut App, ui: &mut egui::Ui, conversation: &Conversat
         }
         let settling: Option<u8> = ui.ctx().data(|d| d.get_temp(settle_id));
         // Read before the ScrollArea, which consumes the scroll delta.
+        // A drag (the scroll bar, selecting text) counts, a click does not:
+        // a press that left the end layout moved the rows, and the hover
+        // bar's buttons with them, so the release missed the button.
         let person_scrolled = ui.input(|i| {
             i.smooth_scroll_delta.y != 0.0
-                || i.pointer.any_down()
+                || i.pointer.is_decidedly_dragging()
                 || i.events
                     .iter()
                     .any(|e| matches!(e, egui::Event::MouseWheel { .. }))

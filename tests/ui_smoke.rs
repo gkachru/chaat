@@ -2061,6 +2061,54 @@ fn the_hover_bar_edits_your_own_messages_in_one_click() {
     assert!(draft.reply_to.is_some(), "Reply sits left of More");
 }
 
+/// The pointer rests on a bubble, travels up onto the bar over a few frames
+/// and clicks there, as a person does, in a chat sitting at its end.
+#[test]
+fn the_hover_bar_takes_clicks_after_the_pointer_travels_to_it() {
+    let chat = ConversationId::Chat("19:demo-ada@unq.gbl.spaces".into());
+    let mut h = Harness::new();
+    h.act(Action::OpenConversation(chat.clone()));
+    h.frames(10);
+    let (own, _) = bubbles(&h);
+    let bubble = *own.last().expect("an own bubble is on screen");
+    h.frame_with(vec![egui::Event::PointerMoved(bubble.center())]);
+    h.frames(25);
+    let bar = 4.0 * 32.0 + 28.0 + 9.0 + 3.0 * 28.0 + 6.0;
+    // Reply: left of Edit and More.
+    let target = egui::pos2(bubble.left() + bar - 73.0, bubble.top() - 16.0);
+    for step in 1..=5 {
+        let t = step as f32 / 5.0;
+        h.frame_with(vec![egui::Event::PointerMoved(
+            bubble.center() + (target - bubble.center()) * t,
+        )]);
+    }
+    h.frames(3);
+    let resting = bubbles(&h).0;
+    h.frame_with(vec![egui::Event::PointerButton {
+        pos: target,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    // A press is no scroll: the rows, and the bar with them, stay put, so
+    // the release lands on the button that was pressed.
+    assert_eq!(bubbles(&h).0, resting, "the press moved the messages");
+    h.frame_with(vec![egui::Event::PointerButton {
+        pos: target,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    h.frames(3);
+    assert!(
+        h.app
+            .drafts
+            .get(&chat)
+            .is_some_and(|d| d.reply_to.is_some()),
+        "Reply on the hover bar starts a reply"
+    );
+}
+
 #[test]
 fn own_bubbles_stay_inside_a_window_narrowed_in_another_chat() {
     let ada = ConversationId::Chat("19:demo-ada@unq.gbl.spaces".into());
