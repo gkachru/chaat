@@ -4,6 +4,16 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.9.3 (2026-12-03)
+
+### Fixed
+
+- The buttons on the bar that appears when you point at a message work in
+  every chat again. In some chats a click moved the messages a few pixels
+  and the button missed it.
+- Chaat no longer opens as a tiny window after it was closed while
+  minimized. It also reopens maximized when you left it maximized.
+
 ## 0.9.2 (2026-12-02)
 
 ### Changed
