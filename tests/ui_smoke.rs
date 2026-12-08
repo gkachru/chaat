@@ -10054,3 +10054,53 @@ fn the_pins_banner_arriving_moves_no_message() {
         assert_eq!(lowest(&h), before, "moved at frame {frame} of the resize");
     }
 }
+
+#[test]
+fn the_plugin_page_shows_live_updates_once_allowed() {
+    let line = "Live updates come from this plugin, so push updates are not used for the accounts it serves.";
+    for width in [480.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = plugins_settings_harness_for("demo-alerts", width, theme.clone());
+            h.app.plugins.get_mut("demo-alerts").unwrap().offers = vec![
+                chaat::plugin::registry::Capability::CallAlerts,
+                chaat::plugin::registry::Capability::ChatEvents,
+            ];
+            h.frames(2);
+            // Not allowed yet: the plugin provides nothing new.
+            assert!(find_text(&h, line).is_empty(), "{:?}", painted_texts(&h));
+            let entry = h
+                .app
+                .settings
+                .plugins
+                .iter_mut()
+                .find(|entry| entry.id == "demo-alerts")
+                .unwrap();
+            entry.needs.push("chat_events".into());
+            entry.approved_needs.push("chat_events".into());
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, line).len(),
+                1,
+                "at {width} in {theme:?}: {:?}",
+                painted_texts(&h)
+            );
+            assert_eq!(find_text(&h, "Open Push updates \u{203A}").len(), 1);
+            set_demo_alerts_services(&mut h, Some(&["calls", "chat_events"]), &[]);
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, "Listening for calls and chat and channel changes").len(),
+                1,
+                "{:?}",
+                painted_texts(&h)
+            );
+            set_demo_alerts_services(&mut h, Some(&["calls"]), &[("chat_events", "network")]);
+            h.frames(2);
+            assert_eq!(
+                find_text(&h, " \u{00B7} live updates unavailable (network)").len(),
+                1,
+                "{:?}",
+                painted_texts(&h)
+            );
+        }
+    }
+}

@@ -35,6 +35,8 @@ pub enum PushStatus {
     Live,
     /// Not working; retrying. The reason is for the person.
     Failed(String),
+    /// Not used: a plugin's live updates tell Chaat what changed instead.
+    Replaced,
 }
 
 impl PushStatus {
@@ -44,6 +46,7 @@ impl PushStatus {
             Self::Connecting(step) => step.label().into(),
             Self::Live => "Live".into(),
             Self::Failed(reason) => format!("Not connected: {reason}"),
+            Self::Replaced => "Not used: a plugin's live updates are on".into(),
         }
     }
 }

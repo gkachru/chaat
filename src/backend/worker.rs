@@ -190,6 +190,9 @@ struct Worker {
     push_bodies: Option<mpsc::Sender<String>>,
     /// Whether this loop session already logged dropped bodies.
     push_dropped: bool,
+    /// Whether a plugin's live updates are live for this account; Graph push
+    /// is then not used.
+    chat_events_live: bool,
     /// Stops the running push loop, and the loop itself, to wait for its
     /// cleanup.
     stop_push: Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>,
@@ -241,6 +244,7 @@ pub(super) async fn run(
         push_route: None,
         push_bodies: None,
         push_dropped: false,
+        chat_events_live: false,
         stop_push: None,
         plugins: HashMap::new(),
         stopping: tokio::task::JoinSet::new(),
@@ -612,6 +616,13 @@ impl Worker {
                     log::debug!("push: plugin bodies dropped (queue full or closed)");
                 }
             }
+            AccountCommand::ChatEventsLive(live) => {
+                if self.chat_events_live != live {
+                    self.chat_events_live = live;
+                    self.restart_push().await;
+                }
+            }
+            AccountCommand::ChatChanged(conversation) => self.changed(conversation),
             AccountCommand::Presence(users) => self.presence(users),
             AccountCommand::Photo(user) => self.photo(user),
             AccountCommand::UserName(user) => self.user_name(user),
@@ -652,22 +663,7 @@ impl Worker {
                 self.fetch(Resource::Messages(conversation), Trigger::AfterAction)
             }
             Internal::Confirm(resource) => self.fetch(resource, Trigger::AfterAction),
-            Internal::Pushed(chat) => {
-                // Over the budget the chat's messages wait until the person
-                // looks; the list below still shows the change.
-                // A notice for a chat fetched under a second ago costs
-                // nothing: `fetch` would skip it anyway.
-                let now = Instant::now();
-                let resource = Resource::Messages(ConversationId::Chat(chat));
-                if self.freshness.due(&resource, Trigger::Push, now) {
-                    if self.push_budget.take(now) {
-                        self.fetch(resource, Trigger::Push);
-                    } else {
-                        log::debug!("push: over the fetch budget; a chat waits");
-                    }
-                }
-                self.fetch(Resource::Chats, Trigger::Push);
-            }
+            Internal::Pushed(chat) => self.changed(ConversationId::Chat(chat)),
             Internal::PushMissed => self.fetch(Resource::Chats, Trigger::Push),
             Internal::PresencePushed(user) => {
                 let me = self.me_id();

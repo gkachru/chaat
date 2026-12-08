@@ -271,6 +271,17 @@ pub enum PluginMessage {
         conversation: String,
         reason: String,
     },
+    /// A message in a chat or channel was added or changed: ids only.
+    /// Raw, see `PluginEvent::ChatEvent`.
+    ChatEvent {
+        account: String,
+        conversation: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+        kind: String,
+    },
     #[serde(other)]
     Other,
 }
@@ -425,6 +436,12 @@ pub fn chat_conversation_id(text: &str) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'@' | b'.' | b'_' | b'-')))
     .then(|| text.to_owned())
+}
+
+/// A Teams message id from a plugin: 1 to 32 digits.
+pub fn message_id(text: &str) -> Option<String> {
+    (!text.is_empty() && text.len() <= 32 && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.to_owned())
 }
 
 /// A user's object id from a plugin: 1 to 64 hex characters and dashes.
@@ -773,7 +790,7 @@ fn lenient_strings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>
 }
 
 /// The services a `listening` message may name.
-pub const LISTENING_SERVICES: [&str; 3] = ["calls", "typing", "receipts"];
+pub const LISTENING_SERVICES: [&str; 4] = ["calls", "typing", "receipts", "chat_events"];
 /// The reasons a service may be unavailable.
 /// (`teams-setting`: the person's own Teams read receipts are off.)
 pub const UNAVAILABLE_REASONS: [&str; 5] =
@@ -1301,25 +1318,62 @@ mod tests {
             [
                 Capability::CallAlerts,
                 Capability::TypingIndicators,
-                Capability::ReadReceipts
+                Capability::ReadReceipts,
+                Capability::ChatEvents
             ]
         );
         assert_eq!(
             needs(&raw_needs),
-            [Need::Accounts, Need::Typing, Need::Receipts]
+            [
+                Need::Accounts,
+                Need::Typing,
+                Need::Receipts,
+                Need::ChatEvents
+            ]
         );
         let cleaned = clean_options(options);
         let ids: Vec<&str> = cleaned.iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(ids, ["show_typing", "send_typing", "show_receipts"]);
+        assert_eq!(
+            ids,
+            [
+                "show_typing",
+                "send_typing",
+                "show_receipts",
+                "live_updates"
+            ]
+        );
         let sections: Vec<Option<&str>> = cleaned.iter().map(|o| o.section.as_deref()).collect();
         assert_eq!(
             sections,
             [
                 Some("Typing indicators"),
                 Some("Typing indicators"),
-                Some("Read receipts")
+                Some("Read receipts"),
+                Some("Live updates")
             ]
         );
+    }
+
+    #[test]
+    fn chat_event_fixture_parses() {
+        assert_eq!(
+            PluginMessage::parse(&fixture("chat_event")),
+            Some(PluginMessage::ChatEvent {
+                account: "o1.t1".into(),
+                conversation: "19:general@thread.tacv2".into(),
+                root: Some("1796760846634".into()),
+                message: Some("1796760858000".into()),
+                kind: "new".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn message_ids_are_digits_only() {
+        assert!(message_id("1796760858000").is_some());
+        for bad in ["", "12a", "-1", "1 2", &"9".repeat(33)] {
+            assert_eq!(message_id(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

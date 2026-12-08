@@ -23,6 +23,10 @@ pub const TYPING_INDICATORS: &str = "typing_indicators";
 /// chat is open. One such plugin at a time.
 pub const READ_RECEIPTS: &str = "read_receipts";
 
+/// Tells Chaat which chats and channels changed (ids only), so it fetches
+/// them through Graph instead of using Graph push. One such plugin at a time.
+pub const CHAT_EVENTS: &str = "chat_events";
+
 /// The capabilities Chaat knows.
 pub const KNOWN: &[&str] = &[
     CALL_ALERTS,
@@ -31,6 +35,7 @@ pub const KNOWN: &[&str] = &[
     AGENTS,
     TYPING_INDICATORS,
     READ_RECEIPTS,
+    CHAT_EVENTS,
 ];
 
 /// A capability Chaat knows, the typed form of the strings in [`KNOWN`].
@@ -42,17 +47,19 @@ pub enum Capability {
     Agents,
     TypingIndicators,
     ReadReceipts,
+    ChatEvents,
 }
 
 impl Capability {
     /// Every capability, in the order Chaat lists them.
-    pub const ALL: [Capability; 6] = [
+    pub const ALL: [Capability; 7] = [
         Capability::CallAlerts,
         Capability::PresenceDisplay,
         Capability::Push,
         Capability::Agents,
         Capability::TypingIndicators,
         Capability::ReadReceipts,
+        Capability::ChatEvents,
     ];
 
     /// The name a plugin uses in `ready.capabilities`.
@@ -64,6 +71,7 @@ impl Capability {
             Capability::Agents => AGENTS,
             Capability::TypingIndicators => TYPING_INDICATORS,
             Capability::ReadReceipts => READ_RECEIPTS,
+            Capability::ChatEvents => CHAT_EVENTS,
         }
     }
 
@@ -81,6 +89,7 @@ impl Capability {
                 | Capability::Agents
                 | Capability::TypingIndicators
                 | Capability::ReadReceipts
+                | Capability::ChatEvents
         )
     }
 }
@@ -95,17 +104,19 @@ pub enum Need {
     Messages,
     Typing,
     Receipts,
+    ChatEvents,
 }
 
 impl Need {
     /// Every need, in the order Chaat lists them.
-    pub const ALL: [Need; 6] = [
+    pub const ALL: [Need; 7] = [
         Need::Accounts,
         Need::Presence,
         Need::Push,
         Need::Messages,
         Need::Typing,
         Need::Receipts,
+        Need::ChatEvents,
     ];
 
     /// The name a plugin uses in `ready.needs`.
@@ -117,6 +128,7 @@ impl Need {
             Need::Messages => "messages",
             Need::Typing => "typing",
             Need::Receipts => "receipts",
+            Need::ChatEvents => CHAT_EVENTS,
         }
     }
 
@@ -239,7 +251,13 @@ mod tests {
         assert_eq!(
             names,
             [
-                "accounts", "presence", "push", "messages", "typing", "receipts"
+                "accounts",
+                "presence",
+                "push",
+                "messages",
+                "typing",
+                "receipts",
+                "chat_events"
             ]
         );
     }
@@ -265,6 +283,7 @@ mod tests {
                     | Capability::Agents
                     | Capability::TypingIndicators
                     | Capability::ReadReceipts
+                    | Capability::ChatEvents
             );
             assert_eq!(capability.is_exclusive(), expected);
             assert_eq!(is_exclusive(capability.as_str()), expected);

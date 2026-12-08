@@ -48,6 +48,9 @@ fn need_words(need: &str) -> &'static str {
             "which chat you are typing in, so others can see you typing, never what you type"
         }
         "receipts" => "which chat you have open, so it can show who has read your messages",
+        "chat_events" => {
+            "permission to have Chaat fetch the chats and channels it says changed (it sends ids only, no message text), instead of push updates"
+        }
         _ => "something Chaat does not know",
     }
 }

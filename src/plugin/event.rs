@@ -8,8 +8,8 @@ use crate::plugin::agent::{AgentProposal, AgentQuery, parse_proposal, parse_quer
 use crate::plugin::host::HostEvent;
 use crate::plugin::protocol::{
     OptionChoice, OptionSpec, PluginInfo, PluginMessage, StatusState, account_id,
-    chat_conversation_id, clean_choices, clean_options, is_push_channel, option_id, plain_text,
-    push_origin, typing_sender_id,
+    chat_conversation_id, clean_choices, clean_options, is_push_channel, message_id, option_id,
+    plain_text, push_origin, typing_sender_id,
 };
 use crate::plugin::registry;
 
@@ -117,6 +117,17 @@ pub enum PluginEvent {
         account: String,
         conversation: String,
         reason: ReceiptsOff,
+    },
+    /// A message in a chat or channel thread was added (`new`) or changed.
+    /// Ids passed their shape checks; whether Chaat has the chat or channel
+    /// is Chaat's to decide. `root` is a channel post's id (absent for a
+    /// chat), `message` the message id when the plugin named it.
+    ChatEvent {
+        account: String,
+        conversation: String,
+        root: Option<String>,
+        message: Option<String>,
+        new: bool,
     },
     /// A read request from the agents plugin, for one account.
     AgentQuery {
@@ -339,6 +350,31 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
                 "setting_off" => ReceiptsOff::SettingOff,
                 "not_available" => ReceiptsOff::NotAvailable,
                 "too_large" => ReceiptsOff::TooLarge,
+                _ => return None,
+            },
+        }),
+        PluginMessage::ChatEvent {
+            account,
+            conversation,
+            root,
+            message,
+            kind,
+        } => Some(PluginEvent::ChatEvent {
+            account: account_id(&account)?,
+            conversation: chat_conversation_id(&conversation)?,
+            // A malformed optional id costs the whole line: it is not a
+            // plugin that follows the protocol.
+            root: match root {
+                Some(root) => Some(message_id(&root)?),
+                None => None,
+            },
+            message: match message {
+                Some(message) => Some(message_id(&message)?),
+                None => None,
+            },
+            new: match kind.as_str() {
+                "new" => true,
+                "updated" => false,
                 _ => return None,
             },
         }),
@@ -834,6 +870,49 @@ mod tests {
             })
         ));
         assert_eq!(off("nope"), None);
+    }
+
+    #[test]
+    fn a_chat_event_becomes_an_event_and_hostile_input_is_dropped() {
+        let event = |value: serde_json::Value| event_of(value);
+        assert_eq!(
+            event(json!({"v":1,"type":"chat_event","account":"o1.t1",
+                "conversation":"19:general@thread.tacv2","root":"17","message":"18","kind":"new"})),
+            Some(PluginEvent::ChatEvent {
+                account: "o1.t1".into(),
+                conversation: "19:general@thread.tacv2".into(),
+                root: Some("17".into()),
+                message: Some("18".into()),
+                new: true,
+            })
+        );
+        assert_eq!(
+            event(json!({"v":1,"type":"chat_event","account":"o1.t1",
+                "conversation":"19:a_b@unq.gbl.spaces","kind":"updated"})),
+            Some(PluginEvent::ChatEvent {
+                account: "o1.t1".into(),
+                conversation: "19:a_b@unq.gbl.spaces".into(),
+                root: None,
+                message: None,
+                new: false,
+            })
+        );
+        for bad in [
+            json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a@b","kind":"deleted"}),
+            json!({"v":1,"type":"chat_event","account":"bad","conversation":"19:a@b","kind":"new"}),
+            json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"48:notes","kind":"new"}),
+            json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a/b@c","kind":"new"}),
+            json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a@b","root":"x","kind":"new"}),
+            json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a@b","message":"1;2","kind":"new"}),
+        ] {
+            assert_eq!(event(bad.clone()), None, "{bad}");
+        }
+        // Without a kind the line does not parse at all.
+        let no_kind = json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a@b"});
+        assert!(!matches!(
+            PluginMessage::parse(&no_kind.to_string()),
+            Some(PluginMessage::ChatEvent { .. })
+        ));
     }
 
     #[test]

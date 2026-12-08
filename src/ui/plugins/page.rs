@@ -316,6 +316,15 @@ fn status_section(
             "Another plugin provides read receipts, so this one's are ignored.",
         );
     }
+    let offers_events = state.is_some_and(|s| s.offers.contains(&Capability::ChatEvents));
+    let events_owner = app.owner_of(Capability::ChatEvents);
+    if offers_events && entry.enabled && events_owner.as_deref().is_some_and(|o| o != entry.id) {
+        note(
+            ui,
+            &palette,
+            "Another plugin provides live updates, so this one's are ignored.",
+        );
+    }
     for capability in app.plugin_provides(&entry.id) {
         let (line, link) = match capability {
             Capability::Push => (
@@ -328,6 +337,10 @@ fn status_section(
             ),
             Capability::TypingIndicators => ("Typing indicators come from this plugin.", None),
             Capability::ReadReceipts => ("Read receipts come from this plugin.", None),
+            Capability::ChatEvents => (
+                "Live updates come from this plugin, so push updates are not used for the accounts it serves.",
+                Some(("Open Push updates \u{203A}", SettingsPage::Push)),
+            ),
             // Provided elsewhere, not by `plugin_provides`.
             Capability::PresenceDisplay | Capability::Agents => continue,
         };
@@ -477,6 +490,7 @@ fn listening_words(services: &[String]) -> String {
         ("calls", "calls"),
         ("typing", "typing"),
         ("receipts", "read receipts"),
+        ("chat_events", "chat and channel changes"),
     ]
     .into_iter()
     .filter(|(service, _)| has(service))
@@ -497,6 +511,7 @@ fn unavailable_words(service: &str, reason: &str) -> String {
     match (service, reason) {
         ("receipts", "teams-setting") => "read receipts are off in your Teams settings".to_owned(),
         ("receipts", reason) => format!("read receipts unavailable ({reason})"),
+        ("chat_events", reason) => format!("live updates unavailable ({reason})"),
         (service, reason) => format!("{service} unavailable ({reason})"),
     }
 }

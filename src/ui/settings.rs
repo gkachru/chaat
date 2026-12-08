@@ -984,6 +984,31 @@ fn call_alerts(app: &App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     }
 }
 
+/// A plugin's live updates replace push: one line and a link to its page.
+/// The plugin's name is quoted, so it reads as the plugin's words.
+fn live_updates(app: &App, ui: &mut egui::Ui, id: &str, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    group(ui, &palette, "Live updates");
+    let live = (0..app.accounts.len()).any(|index| app.chat_events_live_for(index));
+    let line = if live {
+        format!(
+            "{} tells Chaat which chats and channels changed, so push updates are not used for the accounts it serves.",
+            app.quoted_plugin_name(id)
+        )
+    } else {
+        format!(
+            "{} offers live updates; they are not live for any account yet.",
+            app.quoted_plugin_name(id)
+        )
+    };
+    ui.horizontal_wrapped(|ui| {
+        note(ui, &palette, &line);
+        if widgets::text_button(ui, &palette, "Open \u{203A}", theme::regular(13.0)).clicked() {
+            actions.push(Action::Plugin(PluginAction::Open(id.to_owned())));
+        }
+    });
+}
+
 /// The plugin Settings › Push updates describes: the one that owns push,
 /// else the first enabled one that offers it.
 fn push_plugin_id(app: &App) -> Option<String> {
@@ -1014,6 +1039,9 @@ fn push(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         &palette,
         "With a chaat-relay you run, Microsoft Graph tells Chaat about new messages as they happen, also in the background. Only chat and message IDs pass through the relay.",
     );
+    if let Some(id) = app.chat_events_owner() {
+        live_updates(app, ui, &id, actions);
+    }
     if let Some(view) = app.push_plugin_view() {
         push_plugin(app, ui, &view, actions);
     }

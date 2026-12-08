@@ -510,3 +510,85 @@ async fn chat_fetches_from_pushes_stay_within_the_budget() {
         .count();
     assert!((20..=26).contains(&fetched), "{fetched} fetches");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_updates_replace_push_and_fetch_what_changed() {
+    let mut f = fixture().await;
+    f.backend.send(AccountCommand::PushPlugin(Some(route(URL))));
+    f.live();
+    // A plugin's live updates come up: Graph push stops and its
+    // subscription is deleted.
+    f.backend.send(AccountCommand::ChatEventsLive(true));
+    f.wait_for(5, |e| match e {
+        AccountEvent::Push(PushStatus::Replaced) => Some(()),
+        _ => None,
+    });
+    // The chat and presence subscriptions (both "sub-1" here) are deleted.
+    assert!(f.count("DELETE", "/v1.0/subscriptions/sub-1").await >= 1);
+    // A hint fetches the chat as a push would.
+    f.backend
+        .send(AccountCommand::ChatChanged(ConversationId::Chat(
+            CHAT.into(),
+        )));
+    let messages = f.wait_for(10, |e| match e {
+        AccountEvent::Messages {
+            conversation,
+            messages,
+            cached: false,
+            ..
+        } if conversation == ConversationId::Chat(CHAT.into()) => Some(messages),
+        _ => None,
+    });
+    assert_eq!(messages[0].body.to_plain(), "Pushed!");
+    // Changing the route meanwhile sets nothing up.
+    let posts = f.posts().await.len();
+    f.backend.send(AccountCommand::PushPlugin(Some(route(URL))));
+    f.wait_for(5, |e| match e {
+        AccountEvent::Push(PushStatus::Replaced) => Some(()),
+        _ => None,
+    });
+    assert_eq!(f.posts().await.len(), posts);
+    // Live updates stop: Graph push comes back.
+    f.backend.send(AccountCommand::ChatEventsLive(false));
+    f.live();
+    assert!(f.posts().await.len() > posts);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_hint_fetches_the_channel() {
+    let mut f = fixture().await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(
+            r"^/v1\.0/teams/team-1/channels/[^/]+/messages$",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"value": [
+                {"id": "1796760846634", "messageType": "message",
+                 "createdDateTime": "2026-12-09T10:05:00Z",
+                 "lastModifiedDateTime": "2026-12-09T10:05:00Z",
+                 "from": {"user": {"id": "u-ada", "displayName": "Ada Lovelace"}},
+                 "body": {"contentType": "text", "content": "Posted"},
+                 "replies": []}
+            ]})),
+        )
+        .mount(&f.server)
+        .await;
+    f.backend.send(AccountCommand::ChatEventsLive(true));
+    let channel = ConversationId::Channel {
+        team: "team-1".into(),
+        channel: "19:general@thread.tacv2".into(),
+    };
+    f.backend.send(AccountCommand::ChatChanged(channel.clone()));
+    let messages = f.wait_for(10, |e| match e {
+        AccountEvent::Messages {
+            conversation,
+            messages,
+            cached: false,
+            ..
+        } if conversation == channel => Some(messages),
+        _ => None,
+    });
+    assert_eq!(messages[0].body.to_plain(), "Posted");
+    // The chat list is not refreshed for a channel.
+    assert_eq!(f.count("GET", "/v1.0/me/chats").await, 0);
+}

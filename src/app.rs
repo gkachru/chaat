@@ -35,6 +35,7 @@ mod actions;
 mod agents;
 mod calls;
 mod chat_actions;
+mod chat_events;
 pub mod chat_filter;
 mod events;
 mod history;
@@ -384,6 +385,10 @@ pub struct Account {
     /// receipts plugin. In memory only.
     pub receipts: crate::receipts::ReceiptsState,
 
+    /// Whether this account's backend was last told a plugin's live updates
+    /// are live for it (`AccountCommand::ChatEventsLive`).
+    pub chat_events_live: bool,
+
     pub open: Option<ConversationId>,
     /// People being added to group chats, shown as "Adding…": (chat id, user id).
     pub adding: BTreeSet<(String, String)>,
@@ -467,6 +472,7 @@ impl Account {
             loading: HashSet::new(),
             typing: crate::typing::TypingState::default(),
             receipts: crate::receipts::ReceiptsState::default(),
+            chat_events_live: false,
             open: None,
             adding: BTreeSet::new(),
             leaving: HashMap::new(),
@@ -1011,6 +1017,7 @@ impl App {
         let relay = AccountCommand::Relay(self.settings.relay_url.clone());
         let session = AccountCommand::PresenceSession(self.settings.presence_session);
         let route = self.push_route_for(index);
+        let live = self.chat_events_live_for(index);
         let account = &mut self.accounts[index];
         account.auth = if configured {
             AuthStatus::Restoring
@@ -1018,6 +1025,11 @@ impl App {
             AuthStatus::NotConfigured
         };
         account.backend.send(start);
+        // Before the relay, so live updates do not set up Graph push first.
+        account.chat_events_live = live;
+        if live {
+            account.backend.send(AccountCommand::ChatEventsLive(true));
+        }
         account.backend.send(relay);
         if let Some(route) = route {
             account.backend.send(route);
@@ -1529,6 +1541,7 @@ impl App {
         self.sync_drafts();
         self.sync_typing();
         self.sync_open_chat();
+        self.sync_chat_events();
         self.send_due_find_search(Instant::now(), ctx);
     }
 

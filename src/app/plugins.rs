@@ -814,6 +814,11 @@ impl App {
                 conversation,
                 reason,
             } => self.on_plugin_receipts_off(&id, &account, &conversation, reason),
+            PluginEvent::ChatEvent {
+                account,
+                conversation,
+                ..
+            } => self.on_plugin_chat_event(&id, &account, &conversation),
             PluginEvent::IncomingCall(alert) => {
                 if self.call_alerts_owner().as_deref() == Some(id.as_str())
                     && self.plugin_account_counts(alert.account.as_deref())
@@ -1488,6 +1493,7 @@ fn need_short_words(need: &str) -> &'static str {
         "messages" => "messages",
         "typing" => "your typing",
         "receipts" => "which chat you have open",
+        registry::CHAT_EVENTS => "which chats and channels change",
         _ => "something new",
     }
 }
@@ -1513,6 +1519,9 @@ impl App {
         }
         if self.owner_of(Capability::ReadReceipts).as_deref() == Some(id) {
             provides.push(Capability::ReadReceipts);
+        }
+        if self.chat_events_owner().as_deref() == Some(id) {
+            provides.push(Capability::ChatEvents);
         }
         provides
     }
@@ -1584,6 +1593,15 @@ impl App {
                 }
                 (Capability::ReadReceipts, None) => {
                     "Chaat stops showing read receipts from this plugin.".to_owned()
+                }
+                (Capability::ChatEvents, Some(other)) => {
+                    format!(
+                        "{} provides live updates instead, once you allow it.",
+                        self.quoted_plugin_name(&other)
+                    )
+                }
+                (Capability::ChatEvents, None) => {
+                    "Live updates stop: Chaat goes back to push updates, if set up, or fetches when you look.".to_owned()
                 }
                 (_, Some(other)) => {
                     format!(

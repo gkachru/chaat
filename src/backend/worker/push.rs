@@ -9,6 +9,11 @@ impl Worker {
             self.out.send(AccountEvent::Push(PushStatus::Off));
             return;
         };
+        // A plugin's live updates say what changed: no Graph subscriptions.
+        if self.chat_events_live {
+            self.out.send(AccountEvent::Push(PushStatus::Replaced));
+            return;
+        }
         // A relay set by hand wins over a push plugin's route.
         let (mut source, bodies) = if let Some(relay) = self.relay.clone() {
             (PushSource::Relay { relay, key: None }, None)
@@ -81,3 +86,26 @@ const PUSH_CLEANUP: Duration = Duration::from_secs(3);
 
 /// Bodies a push plugin may have waiting for the push loop; more are dropped.
 const PUSH_BODY_QUEUE: usize = 64;
+
+impl Worker {
+    /// A push said a message in `conversation` changed. Over the budget its
+    /// messages wait until the person looks; for a chat the chat list is
+    /// refreshed either way, so the change still shows. A notice for a
+    /// conversation fetched under a second ago costs nothing: `fetch` would
+    /// skip it anyway.
+    pub(super) fn changed(&mut self, conversation: ConversationId) {
+        let now = Instant::now();
+        let chat = matches!(conversation, ConversationId::Chat(_));
+        let resource = Resource::Messages(conversation);
+        if self.freshness.due(&resource, Trigger::Push, now) {
+            if self.push_budget.take(now) {
+                self.fetch(resource, Trigger::Push);
+            } else {
+                log::debug!("push: over the fetch budget; a conversation waits");
+            }
+        }
+        if chat {
+            self.fetch(Resource::Chats, Trigger::Push);
+        }
+    }
+}

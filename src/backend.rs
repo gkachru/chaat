@@ -309,6 +309,12 @@ pub enum AccountCommand {
     PushPlugin(Option<PushRoute>),
     /// A body the push plugin forwarded; dropped when no plugin loop runs.
     PushBody(String),
+    /// Whether a plugin's live updates (`chat_events`) are live for this
+    /// account. While they are, Graph push is not used (docs/realtime.md).
+    ChatEventsLive(bool),
+    /// The live updates plugin says a message in this conversation was added
+    /// or changed: fetch it as a push would, within the push budget.
+    ChatChanged(crate::model::ConversationId),
     Presence(Vec<String>),
     Photo(String),
     /// A person's display name, for a system event Graph left it out of.
