@@ -204,12 +204,17 @@ impl App {
                 }
             }
         }
-        // Read state Chaat set locally survives a cached list.
+        // Read state Chaat set locally survives a cached list, and so does a
+        // bot's name learned from its messages.
         for chat in &mut chats {
-            if let Some(known) = self.chats.iter().find(|c| c.id == chat.id)
-                && known.last_read > chat.last_read
-            {
+            let Some(known) = self.chats.iter().find(|c| c.id == chat.id) else {
+                continue;
+            };
+            if known.last_read > chat.last_read {
                 chat.last_read = known.last_read;
+            }
+            if chat.app.is_none() && chat.lacks_peer() {
+                chat.app.clone_from(&known.app);
             }
         }
         self.keep_newer_previews(&mut chats);

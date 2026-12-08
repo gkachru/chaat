@@ -238,6 +238,25 @@ impl App {
             chat.preview = Some(crate::model::Preview::of(&last));
             self.chats.sort_by_key(Chat::list_order);
         }
+        // A bot's chat takes its name from the bot's messages.
+        if let ConversationId::Chat(chat_id) = &conversation
+            && self
+                .chats
+                .iter()
+                .any(|c| &c.id == chat_id && c.app.is_none() && c.lacks_peer())
+            && let Some(app) =
+                self.conversations
+                    .get(&conversation)
+                    .and_then(|c| {
+                        c.messages.iter().rev().find(|m| {
+                            m.author_id.is_none() && !m.system && !m.author.trim().is_empty()
+                        })
+                    })
+                    .cloned()
+            && let Some(chat) = self.chats.iter_mut().find(|c| &c.id == chat_id)
+        {
+            chat.learn_app(&app);
+        }
         self.trim_conversations();
     }
 

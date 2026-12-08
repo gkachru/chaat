@@ -111,7 +111,7 @@ pub fn chat(chat: g::Chat, me: &str) -> Chat {
         }
     });
     let viewpoint = chat.viewpoint.unwrap_or_default();
-    Chat {
+    let mut converted = Chat {
         id: chat.id,
         kind,
         topic: chat.topic,
@@ -131,7 +131,20 @@ pub fn chat(chat: g::Chat, me: &str) -> Chat {
         join_url: chat.online_meeting_info.and_then(|info| info.join_web_url),
         marked_unread: false,
         hidden: viewpoint.is_hidden.unwrap_or(false),
+        app: None,
+    };
+    // A bot's chat: its last message is the only place Graph names it.
+    if let Some(preview) = converted.preview.clone()
+        && let Some(author) = preview.author
+    {
+        converted.learn_app(&crate::model::Message {
+            author_id: preview.author_id,
+            author,
+            system: preview.system,
+            ..Default::default()
+        });
     }
+    converted
 }
 
 /// An `eventDetail` read through [`g::EventDetail`]. Missing, unknown and

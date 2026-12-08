@@ -252,7 +252,34 @@ impl Store {
             {
                 chat.preview = Some(Preview::of(last));
             }
+            if chat.app.is_none()
+                && chat.lacks_peer()
+                && let Ok(Some(app)) = self.newest_app_message(&conversation)
+            {
+                chat.learn_app(&app);
+            }
         }
+    }
+
+    /// The newest cached message an app (bot) wrote: no user id, not a
+    /// system event. Names a bot's one-on-one chat, which Graph leaves out
+    /// of the members.
+    fn newest_app_message(
+        &self,
+        conversation: &ConversationId,
+    ) -> rusqlite::Result<Option<Message>> {
+        self.db
+            .query_row(
+                "SELECT json FROM messages WHERE conversation = ?1
+                 AND json_extract(json, '$.author_id') IS NULL
+                 AND COALESCE(json_extract(json, '$.system'), 0) = 0
+                 AND COALESCE(json_extract(json, '$.author'), '') <> ''
+                 ORDER BY created DESC LIMIT 1",
+                params![conversation.key()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map(|json| json.and_then(|json| from_json(&json)))
     }
 
     pub fn upsert_chat(&self, chat: &Chat) -> rusqlite::Result<()> {
@@ -938,6 +965,41 @@ mod tests {
         let mut chats = vec![chat("19:meeting", "m5", 500)];
         store.freshen_previews(&mut chats);
         assert_eq!(chats[0].preview.as_ref().unwrap().message_id, "m5");
+    }
+
+    /// A bot's chat is named from its cached messages, even when the
+    /// person wrote the last one.
+    #[test]
+    fn a_bot_chat_is_named_from_its_cached_messages() {
+        let mut store = Store::in_memory().unwrap();
+        let me = crate::model::Member {
+            user_id: "u-me".into(),
+            display_name: "Me".into(),
+            ..Default::default()
+        };
+        let bot_chat = ConversationId::Chat("19:me_bot@unq.gbl.spaces".into());
+        let bot = Message {
+            author: "eaf-dev".into(),
+            author_id: None,
+            ..message("b1", 100, "hello")
+        };
+        let mine = Message {
+            author: "Me".into(),
+            author_id: Some("u-me".into()),
+            ..message("m1", 200, "thanks")
+        };
+        store.save_messages(&bot_chat, &[bot, mine]).unwrap();
+        let chat = |id: &str| Chat {
+            id: id.into(),
+            kind: crate::model::ChatKind::OneOnOne,
+            members: vec![me.clone()],
+            ..Default::default()
+        };
+        let mut chats = vec![chat("19:me_bot@unq.gbl.spaces"), chat("19:gone")];
+        store.freshen_previews(&mut chats);
+        assert_eq!(chats[0].app.as_deref(), Some("eaf-dev"));
+        assert_eq!(chats[0].title("u-me"), "eaf-dev");
+        assert_eq!(chats[1].app, None, "no messages, no name");
     }
 
     #[test]
