@@ -202,7 +202,9 @@ fn action_row(
     actions: &mut Vec<Action>,
 ) {
     let mut unsupported = false;
-    ui.horizontal_wrapped(|ui| {
+    // One button a row: side by side,
+    // long titles squeezed the last button into a column a letter wide.
+    ui.vertical(|ui| {
         for action in list {
             match action {
                 CardAction::OpenUrl { title, url } => {
@@ -343,6 +345,35 @@ mod tests {
             actions.as_slice(),
             [Action::OpenUrl(u)] if u == "https://example.com/x"
         ));
+    }
+
+    #[test]
+    fn actions_stack_one_a_row() {
+        let ctx = new_ctx();
+        let open = |title: &str| CardAction::OpenUrl {
+            title: title.into(),
+            url: "https://example.com/x".into(),
+        };
+        let card = Card {
+            body: vec![],
+            actions: vec![
+                open("Open: Reset a forgotten passw…"),
+                open("Open: CorpVPN account locked…"),
+                open("Open: Move MFA to a new phone…"),
+            ],
+        };
+        let mut actions = Vec::new();
+        run(&ctx, &card, vec![], &mut actions);
+        let frame = run(&ctx, &card, vec![], &mut actions);
+        let rows: Vec<egui::Pos2> = [
+            "Open: Reset a forgotten passw…",
+            "Open: CorpVPN account locked…",
+            "Open: Move MFA to a new phone…",
+        ]
+        .iter()
+        .map(|t| pos_of(&frame, t).expect("each title painted on one line"))
+        .collect();
+        assert!(rows[0].y < rows[1].y && rows[1].y < rows[2].y, "{rows:?}");
     }
 
     #[test]
