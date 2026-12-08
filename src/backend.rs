@@ -315,6 +315,9 @@ pub enum AccountCommand {
     /// The live updates plugin says a message in this conversation was added
     /// or changed: fetch it as a push would, within the push budget.
     ChatChanged(crate::model::ConversationId),
+    /// The live updates plugin named a chat Chaat does not have, or may have
+    /// missed changes: refresh the chat list as a push would.
+    ChatsChanged,
     Presence(Vec<String>),
     Photo(String),
     /// A person's display name, for a system event Graph left it out of.

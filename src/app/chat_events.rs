@@ -72,15 +72,9 @@ impl App {
     /// budget; a forged line can cause fetches within those limits and
     /// nothing else.
     pub(super) fn on_plugin_chat_event(&mut self, plugin: &str, account: &str, conversation: &str) {
-        if self.chat_events_owner().as_deref() != Some(plugin) {
-            return;
-        }
-        let Some(index) = self.account_index(account) else {
+        let Some(index) = self.chat_events_target(plugin, account) else {
             return;
         };
-        if !self.chat_events_live_for(index) {
-            return;
-        }
         let target = &self.accounts[index];
         let id = if is_channel_thread(conversation) {
             if !crate::auth::has_scope(&target.granted, crate::auth::CHANNEL_READ_SCOPE) {
@@ -102,10 +96,35 @@ impl App {
                 return;
             }
             id
-        } else {
+        } else if target.chats.iter().any(|chat| chat.id == conversation) {
             ConversationId::Chat(conversation.to_owned())
+        } else {
+            // A chat Chaat does not have (new, or made up): the chat list
+            // shows it if it exists; its messages load when opened.
+            target.backend.send(AccountCommand::ChatsChanged);
+            return;
         };
         target.backend.send(AccountCommand::ChatChanged(id));
+    }
+
+    /// The plugin's connection for an account came back after a drop:
+    /// refresh the chat list once, as after missed notices.
+    pub(super) fn on_plugin_chat_events_resync(&mut self, plugin: &str, account: &str) {
+        if let Some(index) = self.chat_events_target(plugin, account) {
+            self.accounts[index]
+                .backend
+                .send(AccountCommand::ChatsChanged);
+        }
+    }
+
+    /// The account a live updates line counts for: from the owner, for an
+    /// account it is live for.
+    fn chat_events_target(&self, plugin: &str, account: &str) -> Option<usize> {
+        if self.chat_events_owner().as_deref() != Some(plugin) {
+            return None;
+        }
+        let index = self.account_index(account)?;
+        self.chat_events_live_for(index).then_some(index)
     }
 }
 
@@ -136,6 +155,10 @@ mod tests {
     fn events_app(approved: bool) -> (App, Commands) {
         let (mut app, mut commands) = app();
         app.accounts[0].id = Some(ACCOUNT.into());
+        app.accounts[0].chats = vec![crate::model::Chat {
+            id: CHAT.into(),
+            ..Default::default()
+        }];
         plugin_entry(&mut app, "p", &["chat_events"]);
         if approved {
             app.settings.plugins[0]
@@ -166,7 +189,9 @@ mod tests {
             .into_iter()
             .filter_map(|command| match command {
                 Command::Account(
-                    command @ (AccountCommand::ChatEventsLive(_) | AccountCommand::ChatChanged(_)),
+                    command @ (AccountCommand::ChatEventsLive(_)
+                    | AccountCommand::ChatChanged(_)
+                    | AccountCommand::ChatsChanged),
                 ) => Some(format!("{command:?}")),
                 _ => None,
             })
@@ -221,6 +246,30 @@ mod tests {
         app.plugins.get_mut("p").unwrap().running = false;
         app.sync_chat_events();
         assert_eq!(shown(&mut commands), [live(false)]);
+    }
+
+    #[test]
+    fn an_unknown_chat_refreshes_only_the_chat_list() {
+        let (mut app, mut commands) = events_app(true);
+        app.accounts[0].chats.clear();
+        app.on_plugin_chat_event("p", ACCOUNT, CHAT);
+        assert_eq!(
+            shown(&mut commands),
+            [format!("{:?}", AccountCommand::ChatsChanged)]
+        );
+    }
+
+    #[test]
+    fn a_resync_refreshes_the_chat_list_only_from_the_live_owner() {
+        let (mut app, mut commands) = events_app(true);
+        app.on_plugin_chat_events_resync("other", ACCOUNT);
+        app.on_plugin_chat_events_resync("p", "u-x.t9");
+        assert!(shown(&mut commands).is_empty());
+        app.on_plugin_chat_events_resync("p", ACCOUNT);
+        assert_eq!(
+            shown(&mut commands),
+            [format!("{:?}", AccountCommand::ChatsChanged)]
+        );
     }
 
     #[test]

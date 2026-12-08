@@ -619,16 +619,18 @@ Rules:
 Graph pushes changes only to a public HTTPS address (see
 [realtime.md](realtime.md)). A plugin that offers `chat_events` can instead
 say which chat or channel changed, by id only, and Chaat fetches the change
-itself through Graph. One message:
+itself through Graph. Two messages:
 
 | Direction | Message | Fields and rules |
 |---|---|---|
 | Plugin to Chaat | `chat_event` | `account`: one of Chaat's account IDs. `conversation`: a chat or channel thread ID (`19:…@…`, letters, digits and `: @ . _ -`, at most 256 characters). `root` (optional): for a channel, the ID of the post the message belongs to. `message` (optional): the message ID. Both IDs are 1 to 32 digits. `kind`: `new` or `updated` (an edit, delete or reaction). Anything else drops the line |
+| Plugin to Chaat | `chat_events_resync` | `account`. The plugin's source came back after a drop, so changes made meanwhile were not reported. Chaat refreshes the account's chat list once |
 
 Fixture:
 
 ```
 plugin -> {"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:general@thread.tacv2","root":"1796760846634","message":"1796760858000","kind":"new"}
+plugin -> {"v":1,"type":"chat_events_resync","account":"o1.t1"}
 ```
 
 Rules:
@@ -642,8 +644,12 @@ Rules:
   the need is withdrawn or the service leaves the list, Graph push starts
   again if a relay or push plugin is set up; otherwise Chaat fetches when you
   look.
+- When live updates come up for an account, Chaat refreshes its chat list
+  once, since changes made before were not reported; so does a
+  `chat_events_resync`.
 - A chat hint fetches that chat's new messages and the chat list, as a push
-  notice does. A channel hint counts only for a channel Chaat has open in this
+  notice does. A hint for a chat Chaat does not have refreshes only the chat
+  list. A channel hint counts only for a channel Chaat has open in this
   run, with channel reading allowed, and fetches that channel's newest page.
   Other channels update when you open them. Both go through
   `sync::Freshness` with `Trigger::Push` and the push budget (a burst of 20,
@@ -832,6 +838,7 @@ order does not matter). The agent messages Chaat sends (`agent_result`,
 | Plugin to Chaat | `agent_propose` | `agent_propose.json` |
 | Plugin to Chaat | `typing` | `typing.json` (and `ready_typing.json`, a `ready` with the typing, read receipts and live updates capabilities, their needs and four options) |
 | Plugin to Chaat | `chat_event` | `chat_event.json` |
+| Plugin to Chaat | `chat_events_resync` | `chat_events_resync.json` |
 
 ## A minimal exchange
 

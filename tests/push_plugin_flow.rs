@@ -518,9 +518,17 @@ async fn live_updates_replace_push_and_fetch_what_changed() {
     f.live();
     // A plugin's live updates come up: Graph push stops and its
     // subscription is deleted.
+    // A chat list fetched under a second ago would make the catch-up skip.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     f.backend.send(AccountCommand::ChatEventsLive(true));
     f.wait_for(5, |e| match e {
         AccountEvent::Push(PushStatus::Replaced) => Some(()),
+        _ => None,
+    });
+    // Changes made before live updates came up were not reported: the chat
+    // list is refreshed once.
+    f.wait_for(5, |e| match e {
+        AccountEvent::Loading(chaat::sync::Resource::Chats, false) => Some(()),
         _ => None,
     });
     // The chat and presence subscriptions (both "sub-1" here) are deleted.
@@ -573,7 +581,14 @@ async fn a_channel_hint_fetches_the_channel() {
         )
         .mount(&f.server)
         .await;
+    // A chat list fetched under a second ago would make the catch-up skip.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     f.backend.send(AccountCommand::ChatEventsLive(true));
+    f.wait_for(5, |e| match e {
+        AccountEvent::Loading(chaat::sync::Resource::Chats, false) => Some(()),
+        _ => None,
+    });
+    let lists = f.count("GET", "/v1.0/me/chats").await;
     let channel = ConversationId::Channel {
         team: "team-1".into(),
         channel: "19:general@thread.tacv2".into(),
@@ -590,5 +605,5 @@ async fn a_channel_hint_fetches_the_channel() {
     });
     assert_eq!(messages[0].body.to_plain(), "Posted");
     // The chat list is not refreshed for a channel.
-    assert_eq!(f.count("GET", "/v1.0/me/chats").await, 0);
+    assert_eq!(f.count("GET", "/v1.0/me/chats").await, lists);
 }

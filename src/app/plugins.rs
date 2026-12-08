@@ -819,6 +819,9 @@ impl App {
                 conversation,
                 ..
             } => self.on_plugin_chat_event(&id, &account, &conversation),
+            PluginEvent::ChatEventsResync { account } => {
+                self.on_plugin_chat_events_resync(&id, &account)
+            }
             PluginEvent::IncomingCall(alert) => {
                 if self.call_alerts_owner().as_deref() == Some(id.as_str())
                     && self.plugin_account_counts(alert.account.as_deref())

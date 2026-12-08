@@ -282,6 +282,9 @@ pub enum PluginMessage {
         message: Option<String>,
         kind: String,
     },
+    /// The plugin's connection for an account came back after a drop; changes
+    /// made meanwhile were not reported.
+    ChatEventsResync { account: String },
     #[serde(other)]
     Other,
 }
@@ -1364,6 +1367,16 @@ mod tests {
                 root: Some("1796760846634".into()),
                 message: Some("1796760858000".into()),
                 kind: "new".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn chat_events_resync_fixture_parses() {
+        assert_eq!(
+            PluginMessage::parse(&fixture("chat_events_resync")),
+            Some(PluginMessage::ChatEventsResync {
+                account: "o1.t1".into(),
             })
         );
     }

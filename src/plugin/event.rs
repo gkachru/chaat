@@ -129,6 +129,11 @@ pub enum PluginEvent {
         message: Option<String>,
         new: bool,
     },
+    /// Changes for this account may have been missed (the plugin's
+    /// connection came back after a drop).
+    ChatEventsResync {
+        account: String,
+    },
     /// A read request from the agents plugin, for one account.
     AgentQuery {
         request: u64,
@@ -377,6 +382,9 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
                 "updated" => false,
                 _ => return None,
             },
+        }),
+        PluginMessage::ChatEventsResync { account } => Some(PluginEvent::ChatEventsResync {
+            account: account_id(&account)?,
         }),
         PluginMessage::Other => None,
     }
@@ -907,6 +915,16 @@ mod tests {
         ] {
             assert_eq!(event(bad.clone()), None, "{bad}");
         }
+        assert_eq!(
+            event(json!({"v":1,"type":"chat_events_resync","account":"o1.t1"})),
+            Some(PluginEvent::ChatEventsResync {
+                account: "o1.t1".into()
+            })
+        );
+        assert_eq!(
+            event(json!({"v":1,"type":"chat_events_resync","account":"bad"})),
+            None
+        );
         // Without a kind the line does not parse at all.
         let no_kind = json!({"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:a@b"});
         assert!(!matches!(

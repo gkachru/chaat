@@ -218,8 +218,11 @@ How it works:
    a channel the root post, the message ID and whether it is new or updated.
    Chaat fetches a chat's new messages and the chat list with
    `Trigger::Push`, within the push budget, exactly as for a Graph notice. A
-   channel counts only when it is open in this run and channel reading is
-   allowed; Chaat then fetches its newest page.
+   chat Chaat does not have only refreshes the chat list. A channel counts
+   only when it is open in this run and channel reading is allowed; Chaat
+   then fetches its newest page. When live updates come up, and when the
+   plugin says its source came back after a drop (`chat_events_resync`),
+   Chaat refreshes the chat list once to catch up.
 4. When the plugin stops, is turned off, the need is withdrawn or it stops
    listing `chat_events`, Graph push starts again if a relay or push plugin
    is set up, and otherwise Chaat fetches when you look.

@@ -620,9 +620,15 @@ impl Worker {
                 if self.chat_events_live != live {
                     self.chat_events_live = live;
                     self.restart_push().await;
+                    // Changes made before live updates came up were not
+                    // reported: catch up once, as after missed notices.
+                    if live {
+                        self.fetch(Resource::Chats, Trigger::Push);
+                    }
                 }
             }
             AccountCommand::ChatChanged(conversation) => self.changed(conversation),
+            AccountCommand::ChatsChanged => self.fetch(Resource::Chats, Trigger::Push),
             AccountCommand::Presence(users) => self.presence(users),
             AccountCommand::Photo(user) => self.photo(user),
             AccountCommand::UserName(user) => self.user_name(user),
