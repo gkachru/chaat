@@ -53,7 +53,15 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   names, members or anything else. Read times from the plugin are untrusted,
   kept in memory only, never logged, and only show as ticks by the person's
   own messages in chats Chaat already has, while the plugin lists `receipts`
-  for the account. Beyond that, Chaat
+  for the account. The `chat_events` need sends the plugin nothing: only for
+  the first enabled, running plugin that offers `chat_events`, and only once
+  the person approved the need, may Chaat act on its `chat_event` lines
+  (account ID, chat or channel thread ID, channel root post ID, message ID,
+  new or updated; never text, senders or names), and only for accounts the
+  plugin lists `chat_events` for. Chaat fetches what a hint names through
+  Graph like a push (`Trigger::Push`, the push budget, chats and channels
+  Chaat already has), and while hints are live for an account it runs no
+  Graph push for that account. Beyond that, Chaat
   sends a plugin only the values of that plugin's own options, with secret
   ones read from the credential store by the backend worker, never from
   settings files, and never logged. A plugin file that changed since the
@@ -72,7 +80,8 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   pause. Do not add timers that fetch data. Real-time work goes through Graph change notifications
   (`src/realtime.rs`, the `relay/` crate, `docs/realtime.md`), which trigger
   ordinary fetches with `Trigger::Push`. A push plugin's forwarded bodies take
-  the same path and trigger the same `Trigger::Push` fetches. Subscriptions
+  the same path and trigger the same `Trigger::Push` fetches, and so do a live
+  updates plugin's `chat_event` hints (`app::chat_events`). Subscriptions
   carry no resource data, so the relay and a push plugin never see message
   content; keep it that way.
 - **Least privilege.** Do not add a Graph scope to `auth::SIGN_IN_SCOPES`

@@ -10,8 +10,9 @@ Four kinds of plugin exist today: a call-alerts plugin ([calling.md](calling.md#
 any program that shows presence (a status light), a push relay plugin that
 receives Graph's change notifications ([realtime.md](realtime.md#through-a-push-plugin);
 for example [chaat-push-relay](https://github.com/gkachru/chaat-push-relay)),
-and an agents plugin that lets an AI agent read the chats you allow and
-propose replies ([Agent plugins](#agent-plugins)). Presence display is
+an agents plugin that lets an AI agent read the chats you allow and
+propose replies ([Agent plugins](#agent-plugins)), and plugins for typing
+indicators, read receipts and live updates ([Live updates](#live-updates)). Presence display is
 covered by tests with fake plugins only, not live. Push is covered by tests
 with fake plugins and has been used live on Windows with chaat-push-relay. Agents are covered by
 the protocol fixtures and by tests of Chaat's own side (allow list, reads
@@ -194,7 +195,7 @@ replaced file; it does not tell you whether the original file was safe.
 Chaat sends `hello` first. The plugin answers with `ready`.
 
 `hello` carries `host: "chaat"`, `capabilities` (the capabilities Chaat
-knows: `call_alerts`, `presence_display`, `push`, `agents`, `typing_indicators`), `accounts` and
+knows: `call_alerts`, `presence_display`, `push`, `agents`, `typing_indicators`, `read_receipts`, `chat_events`), `accounts` and
 `forget`.
 `accounts` is empty unless the plugin declared the `accounts` need and you
 approved it (see below). `forget` lists accounts signed out of Chaat while the
@@ -219,6 +220,8 @@ Capabilities:
 | `push` | Receives Graph's change notifications and forwards them (see [Push plugins](#push-plugins)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and only with the `push` need approved |
 | `agents` | Lets an AI agent read cached messages and propose replies and reactions (see [Agent plugins](#agent-plugins)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and only with the `messages` need approved |
 | `typing_indicators` | Reports who is typing in a chat and is told when you type (see [Typing indicators](#typing-indicators)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and Chaat sends it your typing only with the `typing` need approved |
+| `read_receipts` | Reports how far others have read the open chat and is told which chat is open (see [Read receipts](#read-receipts)). Exclusive, like `typing_indicators`, with the `receipts` need |
+| `chat_events` | Says which chat or channel changed, by id only (see [Live updates](#live-updates)). Exclusive: only the first enabled plugin offering it, in list order, that is running is used, and only with the `chat_events` need approved |
 
 A plugin whose `ready` offers none of the capabilities Chaat knows is
 stopped with a notice and not restarted.
@@ -240,6 +243,7 @@ presence.
 | `typing` | For the `typing_indicators` plugin only: `my_typing` signals when you type in a chat (account ID, chat ID, start or stop; never text). Consent text: "your typing" |
 | `receipts` | For the `read_receipts` plugin only: `open_chat` when the open chat changes (account ID and the 1:1 or group chat ID, or none; nothing else). Consent text: "which chat you have open" |
 | `messages` | For the `agents` plugin only: answers to its read requests and message events, limited to the chats and channels you allowed per account (Settings › Plugins, "What agents can see"). Consent text: "the text of messages in the chats and channels you allow" |
+| `chat_events` | For the `chat_events` plugin only. Chaat sends it nothing more; the need lets Chaat act on its `chat_event` lines and stop Graph push for the accounts it serves. Consent text: "permission to have Chaat fetch the chats and channels it says changed (it sends ids only, no message text), instead of push updates" |
 
 The first start sends an empty account list. Whatever the need, Chaat never
 sends a plugin its tokens or its settings (except the plugin's own option
@@ -610,6 +614,49 @@ Rules:
   that tunnels through a third party (the maintainer's uses Cloudflare) shows
   that party the same.
 
+## Live updates
+
+Graph pushes changes only to a public HTTPS address (see
+[realtime.md](realtime.md)). A plugin that offers `chat_events` can instead
+say which chat or channel changed, by id only, and Chaat fetches the change
+itself through Graph. One message:
+
+| Direction | Message | Fields and rules |
+|---|---|---|
+| Plugin to Chaat | `chat_event` | `account`: one of Chaat's account IDs. `conversation`: a chat or channel thread ID (`19:…@…`, letters, digits and `: @ . _ -`, at most 256 characters). `root` (optional): for a channel, the ID of the post the message belongs to. `message` (optional): the message ID. Both IDs are 1 to 32 digits. `kind`: `new` or `updated` (an edit, delete or reaction). Anything else drops the line |
+
+Fixture:
+
+```
+plugin -> {"v":1,"type":"chat_event","account":"o1.t1","conversation":"19:general@thread.tacv2","root":"1796760846634","message":"1796760858000","kind":"new"}
+```
+
+Rules:
+
+- Chaat acts only on the first enabled, running plugin that offers
+  `chat_events`, only with the `chat_events` need approved, and only for an
+  account the plugin lists `chat_events` for in `listening.services`.
+- While that holds for an account, Chaat runs no Graph push for it: it
+  deletes the account's subscriptions (chat and presence) and Settings ›
+  Push updates says push is not used. When the plugin stops, is turned off,
+  the need is withdrawn or the service leaves the list, Graph push starts
+  again if a relay or push plugin is set up; otherwise Chaat fetches when you
+  look.
+- A chat hint fetches that chat's new messages and the chat list, as a push
+  notice does. A channel hint counts only for a channel Chaat has open in this
+  run, with channel reading allowed, and fetches that channel's newest page.
+  Other channels update when you open them. Both go through
+  `sync::Freshness` with `Trigger::Push` and the push budget (a burst of 20,
+  then 2 a second), so a forged line can cause fetches within those limits
+  and nothing else.
+- Chaat never sends the plugin anything for this need, and never logs hints.
+- A plugin should send one line per conversation at a time, not one per
+  Teams event, and keep the newest change of a burst rather than drop it:
+  Chaat skips a fetch of the same conversation within a second of the last.
+- A reply to a channel post outside the channel's newest page shows when you
+  open that post. Presence dots and "Notify when available" need Graph push,
+  so they work only on look while live updates replace it.
+
 ## Agent plugins
 
 A plugin that offers `agents` and declares the `messages` need can let an AI
@@ -783,7 +830,8 @@ order does not matter). The agent messages Chaat sends (`agent_result`,
 | Plugin to Chaat | `push_down` | `push_down.json` |
 | Plugin to Chaat | `agent_query` | `agent_query.json` |
 | Plugin to Chaat | `agent_propose` | `agent_propose.json` |
-| Plugin to Chaat | `typing` | `typing.json` (and `ready_typing.json`, a `ready` with the capability, the need and two options) |
+| Plugin to Chaat | `typing` | `typing.json` (and `ready_typing.json`, a `ready` with the typing, read receipts and live updates capabilities, their needs and four options) |
+| Plugin to Chaat | `chat_event` | `chat_event.json` |
 
 ## A minimal exchange
 
@@ -804,11 +852,13 @@ never ships or updates one, and never gives one its tokens or its settings
 (beyond the plugin's own option values). Beyond account IDs and sign-in
 names, the only data it can send a plugin is your busiest presence, for a
 typing plugin, the chat ID and start or stop when you type (never text), for a
-push plugin, channel names (random, one per account, no account IDs), and,
+push plugin, channel names (random, one per account, no account IDs), for a
+read receipts plugin, which chat is open, and,
 for the one agents plugin, the text of cached messages in the chats and
 channels you allowed, and only to a plugin that asked for it and that you
-approved. A push plugin sends Chaat notification bodies, which Chaat checks
-and treats as untrusted. An agents plugin can only propose: replies and
+approved. A push plugin sends Chaat notification bodies, and a live updates
+plugin sends ids of what changed; Chaat checks both and treats them as
+untrusted. An agents plugin can only propose: replies and
 reactions wait for your click, and Chaat never fetches from Microsoft for it.
 A file that changed since you added it does not run until you say so. These
 limits cover what Chaat sends; the program itself runs as you and can read

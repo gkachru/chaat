@@ -38,7 +38,9 @@
   others is shown for a few seconds and kept in memory only. A read receipts
   plugin you approved is told the account ID and the ID of the 1:1 or group
   chat you have open, when that changes, never anything in it; the read times
-  it reports are kept in memory only. A push plugin sees subscription ids, `clientState` and
+  it reports are kept in memory only. A live updates plugin you approved is
+  sent nothing; Chaat fetches the chats and channels it names (ids only)
+  through Graph and does not log them. A push plugin sees subscription ids, `clientState` and
   resource paths, never tokens or message text. An agents plugin gets no
   tokens either. Secret option values are kept in the OS credential
   store, not in files, and are not logged. A plugin file that changed since

@@ -65,6 +65,8 @@ Chaat stays in control of what a plugin gets:
 - A typing plugin you approved learns which chat you type in, never what.
 - A read receipts plugin you approved learns which chat you have open, never
   what is in it.
+- A live updates plugin you approved is sent nothing; Chaat fetches the chats
+  and channels it says changed (ids only) instead of using Graph push.
 - Chaat records the SHA-256 hash of each plugin file and won't run a changed
   file until you approve it again.
 - Everything a plugin sends is treated as untrusted. Nothing happens until
@@ -102,7 +104,8 @@ Chaat stays in control of what a plugin gets:
 | Out of office (automatic replies) | ✅ In Settings and an account's menu, for accounts with an Exchange Online mailbox |
 | Typing indicators | ⚠️ Through an optional plugin, since Graph has no typing API; chats only. Tested headless and with fake plugins, not live ([how](docs/plugins.md#typing-indicators)) |
 | Read receipts | ⚠️ Through an optional plugin, since Graph has no read state for other people; 1:1 and group chats of up to 20 people. Tested headless and with fake plugins, not live ([how](docs/plugins.md#read-receipts)) |
-| Plugins: push, AI agents, presence display, call alerts, typing indicators, read receipts | ✅ Plugin host and protocol implemented. ⚠️ Each capability needs a separately installed plugin. Push: [chaat-push-relay](https://github.com/gkachru/chaat-push-relay); the others are not public yet ([above](#plugins)) |
+| Live updates without a relay | ⚠️ Through an optional plugin that names the chats and channels that changed (ids only); Chaat fetches them through Graph and uses no Graph push meanwhile, so presence updates on look. Tested headless and with fake input, not live ([how](docs/realtime.md#through-a-live-updates-plugin)) |
+| Plugins: push, AI agents, presence display, call alerts, typing indicators, read receipts, live updates | ✅ Plugin host and protocol implemented. ⚠️ Each capability needs a separately installed plugin. Push: [chaat-push-relay](https://github.com/gkachru/chaat-push-relay); the others are not public yet ([above](#plugins)) |
 | Audio and video inside Chaat's own window, answering calls | ❌ No free official way: Microsoft's licence covers call media only in its own clients ([why](docs/calling.md)) |
 
 The full matrix, including what was verified and how, is in

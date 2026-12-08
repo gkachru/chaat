@@ -19,8 +19,9 @@ Graph pushes changes only to infrastructure a desktop app does not have:
 - Azure Event Hubs;
 - Azure Event Grid.
 
-Chaat therefore has three modes: fetch on intent, push through a relay you
-run, and push through a plugin.
+Chaat therefore has four modes: fetch on intent, push through a relay you
+run, push through a plugin, and live updates from a plugin that says what
+changed (no public address at all).
 
 ## Without a relay: fetch on intent (default)
 
@@ -194,6 +195,44 @@ says the plugin is not used. See [plugins.md](plugins.md#push-plugins).
 Its **Open** link goes to the plugin's page. If several plugins offer `push`,
 the first one in the list order of Settings › Plugins (changeable with
 **Reorder**) that is running provides it.
+
+### Through a live updates plugin
+
+A plugin that offers `chat_events` does not carry Graph's notifications. It
+tells Chaat which chat or channel changed, by id only, from its own source,
+and Chaat fetches the change through Graph. No relay, tunnel or public
+address is involved. Chaat ships no such plugin; how one learns of changes
+is documented in its own repository, never here.
+
+How it works:
+
+1. You add the plugin, turn it on and allow its `chat_events` need
+   ("permission to have Chaat fetch the chats and channels it says changed
+   (it sends ids only, no message text), instead of push updates"). Only the
+   first enabled, running plugin that offers `chat_events` is used.
+2. The plugin lists `chat_events` in `listening.services` for each account
+   it serves. For those accounts Chaat stops Graph push and deletes the
+   subscriptions (chat and presence); Settings › Push updates shows "Not
+   used: a plugin's live updates are on" and names the plugin.
+3. Each `chat_event` line names the account, the chat or channel thread, for
+   a channel the root post, the message ID and whether it is new or updated.
+   Chaat fetches a chat's new messages and the chat list with
+   `Trigger::Push`, within the push budget, exactly as for a Graph notice. A
+   channel counts only when it is open in this run and channel reading is
+   allowed; Chaat then fetches its newest page.
+4. When the plugin stops, is turned off, the need is withdrawn or it stops
+   listing `chat_events`, Graph push starts again if a relay or push plugin
+   is set up, and otherwise Chaat fetches when you look.
+
+Limits: presence dots and "Notify when available" follow Graph's presence
+subscription, so while live updates replace push they update when you look.
+A reply to a channel post outside the channel's newest page shows when you
+open the post. Background notifications for new chat messages work as with
+push, while Chaat keeps running in the tray.
+
+What the plugin sees: nothing from Chaat for this need. Hints carry no
+message text, and Chaat does not log them. See
+[plugins.md](plugins.md#live-updates).
 
 ### Running the relay
 
