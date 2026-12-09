@@ -11,7 +11,7 @@ use egui::{Align, Layout, Sense, vec2};
 
 use super::widgets;
 use crate::app::App;
-use crate::model::{Action, ChatKind};
+use crate::model::{Action, ChatKind, ConversationId};
 use crate::theme::{self, Icon};
 use crate::unread::{self as logic, Card, CardKind, Filter, KindFilter, Since, Sort};
 
@@ -36,7 +36,17 @@ pub struct UnreadView {
     pub read: HashSet<(usize, String)>,
     /// Copies of those cards, for the ones that are no longer unread.
     pub kept: Vec<Card>,
+    /// The card picked in the sidebar list (account index, conversation): it
+    /// gets an accent border. Nothing is marked read by picking it.
+    pub selected: Option<(usize, ConversationId)>,
+    /// A card the main pane still has to scroll into view.
+    pub scroll_to: Option<(usize, ConversationId)>,
 }
+
+/// Height of a sidebar row.
+const ROW_HEIGHT: f32 = 52.0;
+/// Side of a sidebar row's icon tile.
+const ROW_TILE: f32 = 32.0;
 
 fn key(card: &Card) -> String {
     format!("{}/{}", card.account, chat_id(card))
@@ -342,20 +352,228 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(8.0);
             filter_row(ui, &palette, view, unified, &names);
         });
-    egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(18, 0))
+    ui.add_space(8.0);
+    let (loud, muted) = shown(app);
+    prune_selection(app, &loud, &muted);
+    let looks: Vec<crate::account_look::Look> = if unified {
+        (0..app.accounts.len())
+            .map(|i| app.account_look(i))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let now = crate::time::now();
+    let mut pick = None;
+    let mut toggle_muted = false;
+    egui::ScrollArea::vertical()
+        .id_salt("unread-list")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(
-                        "Chaat shows the unread messages it has loaded. Opening this section loads the newest ones for chats that changed. A channel shows its new posts when a live updates plugin reported them.",
-                    )
-                    .font(theme::regular(12.0))
-                    .color(palette.dim),
-                )
-                .wrap(),
-            );
+            let view = &app.unread_view;
+            let row = |ui: &mut egui::Ui, card: &Card| -> bool {
+                let selected = view.selected == Some((card.account, card.conversation.clone()));
+                let read = view.read.contains(&(card.account, chat_id(card).to_owned()));
+                list_item(ui, &palette, card, looks.get(card.account), selected, read, now)
+                    .clicked()
+            };
+            for card in &loud {
+                if row(ui, card) {
+                    pick = Some((card.account, card.conversation.clone()));
+                }
+            }
+            if !muted.is_empty() {
+                let (head, inner) = widgets::list_row(ui, &palette, 32.0, false, Sense::click());
+                if ui.is_rect_visible(head.rect) {
+                    let icon = if view.muted_open {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    };
+                    icon.image(palette.dim, 14.0).paint_at(
+                        ui,
+                        egui::Rect::from_center_size(
+                            egui::pos2(inner.left() + 16.0, inner.center().y),
+                            egui::Vec2::splat(14.0),
+                        ),
+                    );
+                    let label = widgets::elided(
+                        ui,
+                        &format!("Muted ({})", muted.len()),
+                        theme::medium(13.0),
+                        palette.dim,
+                        (inner.width() - 40.0).max(30.0),
+                    );
+                    let y = inner.center().y - label.size().y / 2.0;
+                    ui.painter()
+                        .galley(egui::pos2(inner.left() + 30.0, y), label, palette.dim);
+                }
+                if head
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    toggle_muted = true;
+                }
+                if view.muted_open {
+                    for card in &muted {
+                        if row(ui, card) {
+                            pick = Some((card.account, card.conversation.clone()));
+                        }
+                    }
+                }
+            }
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(10, 0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(
+                                "Chaat shows the unread messages it has loaded. Opening this section loads the newest ones for chats that changed. A channel shows its new posts when a live updates plugin reported them.",
+                            )
+                            .font(theme::regular(12.0))
+                            .color(palette.dim),
+                        )
+                        .wrap(),
+                    );
+                });
         });
+    if toggle_muted {
+        app.unread_view.muted_open = !app.unread_view.muted_open;
+    }
+    if let Some(picked) = pick {
+        app.unread_view.selected = Some(picked.clone());
+        app.unread_view.scroll_to = Some(picked);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Drops the selection when no card in the list matches it any more.
+fn prune_selection(app: &mut App, loud: &[Card], muted: &[Card]) {
+    let view = &mut app.unread_view;
+    let present = |wanted: &Option<(usize, ConversationId)>| {
+        wanted.as_ref().is_some_and(|(account, conversation)| {
+            loud.iter()
+                .chain(muted)
+                .any(|c| c.account == *account && c.conversation == *conversation)
+        })
+    };
+    if !present(&view.selected) {
+        view.selected = None;
+    }
+    if !present(&view.scroll_to) {
+        view.scroll_to = None;
+    }
+}
+
+/// One sidebar row: type icon tile with the account's mark, the title with a
+/// marker when it mentions you or is urgent or important, when, and how many
+/// messages are new. Painted, not laid out, so the row keeps the click.
+fn list_item(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    card: &Card,
+    look: Option<&crate::account_look::Look>,
+    selected: bool,
+    read: bool,
+    now: crate::model::Millis,
+) -> egui::Response {
+    ui.scope(|ui| {
+        if read {
+            ui.set_opacity(0.55);
+        }
+        let (row, inner) = widgets::list_row(ui, palette, ROW_HEIGHT, selected, Sense::click());
+        if ui.is_rect_visible(row.rect) {
+            let (_, dim) = palette.row_text(selected);
+            let tile = egui::Rect::from_min_size(
+                egui::pos2(inner.left() + 8.0, inner.center().y - ROW_TILE / 2.0),
+                egui::Vec2::splat(ROW_TILE),
+            );
+            widgets::glass_tile(ui.painter(), palette, tile, row.hovered());
+            kind_icon(card.kind).image(dim, 18.0).paint_at(
+                ui,
+                egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(18.0)),
+            );
+            if let Some(look) = look {
+                let size = 14.0;
+                let mark = egui::Rect::from_min_size(
+                    tile.right_bottom() - vec2(size - 2.0, size - 2.0),
+                    egui::Vec2::splat(size),
+                );
+                widgets::paint_account_mark(ui, look, mark);
+            }
+            let count = card.messages.len();
+            let flag = if card.urgent {
+                Some(palette.danger)
+            } else if card.mentions_me {
+                Some(palette.accent)
+            } else if card.important {
+                Some(palette.warning)
+            } else {
+                None
+            };
+            let left = tile.right() + 10.0;
+            let right = inner.right() - if count > 0 { 40.0 } else { 10.0 };
+            let marker = if flag.is_some() { 12.0 } else { 0.0 };
+            let title = widgets::elided(
+                ui,
+                &card.title,
+                theme::semibold(14.0),
+                palette.text,
+                (right - left - marker).max(30.0),
+            );
+            let mut parts = Vec::new();
+            if card.urgent {
+                parts.push("Urgent".to_owned());
+            } else if card.mentions_me {
+                parts.push("Mentions you".to_owned());
+            } else if card.important {
+                parts.push("Important".to_owned());
+            }
+            if card.newest > 0 {
+                parts.push(crate::time::short_label(card.newest, now));
+            } else if card.messages.is_empty() {
+                parts.push(
+                    if card.kind == CardKind::Channel {
+                        "New posts"
+                    } else {
+                        "Marked as unread"
+                    }
+                    .to_owned(),
+                );
+            }
+            let meta = widgets::elided(
+                ui,
+                &parts.join(" · "),
+                theme::regular(12.0),
+                dim,
+                (right - left).max(30.0),
+            );
+            let block = title.size().y + meta.size().y;
+            let top = inner.center().y - block / 2.0;
+            let title_size = title.size();
+            let meta_top = top + title_size.y;
+            ui.painter()
+                .galley(egui::pos2(left, top), title, palette.text);
+            if let Some(color) = flag {
+                ui.painter().circle_filled(
+                    egui::pos2(left + title_size.x + 8.0, top + title_size.y / 2.0),
+                    3.0,
+                    color,
+                );
+            }
+            ui.painter().galley(egui::pos2(left, meta_top), meta, dim);
+            if count > 0 {
+                widgets::badge(
+                    ui,
+                    palette,
+                    egui::pos2(inner.right() - 22.0, inner.center().y),
+                    count,
+                );
+            }
+        }
+        row.on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
+    .inner
 }
 
 /// The main pane: the cards, or what the section is.
@@ -376,6 +594,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let (loud, muted) = shown(app);
+    prune_selection(app, &loud, &muted);
     let count = loud.len() + muted.len();
     let width = (pane.width() - 32.0).clamp(120.0, COLUMN_WIDTH);
     let top = pane.top() + theme::HEADER_HEIGHT;
@@ -441,6 +660,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = crate::time::now();
     let mut toggle_card = None;
     let mut toggle_muted = false;
+    let mut scrolled = false;
     egui::ScrollArea::vertical()
         .id_salt("unread-cards")
         .auto_shrink([false, false])
@@ -453,7 +673,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .read
                     .contains(&(card.account, chat_id(card).to_owned()));
                 let look = looks.get(card.account);
-                draw_card(
+                let rect = draw_card(
                     ui,
                     app,
                     card,
@@ -465,6 +685,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &mut actions,
                     &mut toggle_card,
                 );
+                scroll_if_asked(ui, app, card, rect, &mut scrolled);
                 ui.add_space(10.0);
             }
             if !muted.is_empty() {
@@ -489,7 +710,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .read
                             .contains(&(card.account, chat_id(card).to_owned()));
                         let look = looks.get(card.account);
-                        draw_card(
+                        let rect = draw_card(
                             ui,
                             app,
                             card,
@@ -501,11 +722,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &mut actions,
                             &mut toggle_card,
                         );
+                        scroll_if_asked(ui, app, card, rect, &mut scrolled);
                         ui.add_space(10.0);
                     }
                 }
             }
         });
+    if scrolled {
+        app.unread_view.scroll_to = None;
+    }
     if let Some(card_key) = toggle_card
         && !app.unread_view.expanded.remove(&card_key)
     {
@@ -531,16 +756,22 @@ fn draw_card(
     now: crate::model::Millis,
     actions: &mut Vec<Action>,
     toggle: &mut Option<String>,
-) {
+) -> egui::Rect {
     let palette = app.palette;
     let me = app.accounts.get(card.account).map_or("", |a| a.me());
+    let selected = app.unread_view.selected == Some((card.account, card.conversation.clone()));
+    let stroke = if selected {
+        egui::Stroke::new(2.0, palette.accent)
+    } else {
+        egui::Stroke::new(1.0, palette.outline)
+    };
     ui.scope(|ui| {
         if read {
             ui.set_opacity(0.55);
         }
         egui::Frame::new()
             .fill(palette.surface)
-            .stroke(egui::Stroke::new(1.0, palette.outline))
+            .stroke(stroke)
             .corner_radius(egui::CornerRadius::same(12))
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
@@ -626,7 +857,18 @@ fn draw_card(
                     }
                 });
             });
-    });
+    })
+    .response
+    .rect
+}
+
+/// Scrolls the main pane to `card` when the sidebar asked for it.
+fn scroll_if_asked(ui: &egui::Ui, app: &App, card: &Card, rect: egui::Rect, done: &mut bool) {
+    if app.unread_view.scroll_to == Some((card.account, card.conversation.clone())) {
+        // A jump, not a glide: nothing else in Chaat animates.
+        ui.scroll_to_rect_animation(rect, Some(Align::TOP), egui::style::ScrollAnimation::none());
+        *done = true;
+    }
 }
 
 /// What Open does: the conversation, and for a channel with a cached new

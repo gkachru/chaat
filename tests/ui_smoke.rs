@@ -10519,6 +10519,181 @@ fn unread_channel_cards_show_threads_filter_and_act() {
     }
 }
 
+const CHANNEL_TITLE: &str = "Engineering › Desktop clients";
+
+/// Where each of `titles` is painted in the sidebar (the leftmost match) and
+/// in the main pane (the rightmost), top edge only.
+fn list_and_card_tops(h: &Harness, titles: &[String]) -> Vec<(Option<f32>, Option<f32>)> {
+    titles
+        .iter()
+        .map(|title| {
+            // The sidebar sits left of the main pane; its width is a setting
+            // and the rail adds up to 80 points.
+            let edge = h.app.settings.sidebar_width + 80.0;
+            let found = find_text(h, title);
+            let top = |side: bool| {
+                found
+                    .iter()
+                    .find(|t| (t.pos.x < edge) == side)
+                    .map(|t| t.pos.y)
+            };
+            (top(true), top(false))
+        })
+        .collect()
+}
+
+fn calm_unread(h: &mut Harness) {
+    h.app.rings.clear();
+    for state in h.app.plugins.values_mut() {
+        state.sign_in.clear();
+    }
+    h.frames(2);
+}
+
+#[test]
+fn unread_sidebar_lists_every_card_in_the_main_panes_order() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size = egui::vec2(width, 1800.0);
+            h.app.settings.theme = theme.clone();
+            h.frames(2);
+            add_unread_channel(&mut h);
+            h.act(Action::Navigate(Section::Unread));
+            calm_unread(&mut h);
+            let titles = vec![
+                "On-call".to_owned(),
+                katherine_title(&h),
+                CHANNEL_TITLE.to_owned(),
+                "Mae Jemison".to_owned(),
+                "Launch crew".to_owned(),
+            ];
+            let tops = list_and_card_tops(&h, &titles);
+            let label = format!("{width} {theme:?}");
+            assert!(
+                tops.iter().all(|(s, m)| s.is_some() && m.is_some()),
+                "{label}: every card is in both panes: {:?}",
+                painted_texts(&h)
+            );
+            let order = |pick: fn(&(Option<f32>, Option<f32>)) -> f32| {
+                let mut at: Vec<(f32, usize)> =
+                    tops.iter().enumerate().map(|(i, t)| (pick(t), i)).collect();
+                at.sort_by(|a, b| a.0.total_cmp(&b.0));
+                at.into_iter().map(|(_, i)| i).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                order(|t| t.0.unwrap()),
+                order(|t| t.1.unwrap()),
+                "{label}: same order"
+            );
+            // The sidebar shows the count of new messages and the marker text.
+            assert!(
+                painted_texts(&h).iter().any(|t| t.starts_with("Important")),
+                "{label}"
+            );
+            // A filter changes the list too.
+            h.app.unread_view.filter.kind = chaat::unread::KindFilter::Channels;
+            h.frames(2);
+            assert!(find_text(&h, "On-call").is_empty(), "{label}");
+            assert_eq!(find_text(&h, CHANNEL_TITLE).len(), 2, "{label}");
+            for text in painted_shapes(&h).into_iter().filter_map(|s| match s {
+                egui::epaint::Shape::Text(t) if !t.galley.job.text.is_empty() => Some(t),
+                _ => None,
+            }) {
+                assert!(
+                    text.visual_bounding_rect().right() <= width + 1.0,
+                    "{:?} overflows: {label}",
+                    text.galley.job.text
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unread_sidebar_row_selects_and_scrolls_its_card_without_reading_it() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = Harness::new();
+        h.size = egui::vec2(1280.0, 560.0);
+        h.app.settings.theme = theme.clone();
+        h.frames(2);
+        let channel = add_unread_channel(&mut h);
+        h.act(Action::Navigate(Section::Unread));
+        calm_unread(&mut h);
+        let unread = total_unread(&h);
+        let titles = vec![
+            "On-call".to_owned(),
+            katherine_title(&h),
+            CHANNEL_TITLE.to_owned(),
+            "Mae Jemison".to_owned(),
+            "Launch crew".to_owned(),
+        ];
+        let tops = list_and_card_tops(&h, &titles);
+        // The card furthest down is below the pane's bottom edge, or not
+        // painted at all.
+        let last = (0..titles.len())
+            .max_by(|a, b| {
+                let y = |i: usize| tops[i].0.unwrap_or(f32::MAX);
+                y(*a).total_cmp(&y(*b))
+            })
+            .unwrap();
+        let side_y = tops[last].0.expect("the last row is listed");
+        assert!(
+            tops[last].1.is_none_or(|y| y > 400.0),
+            "{theme:?}: the last card starts below the fold: {tops:?}"
+        );
+        let found = find_text(&h, &titles[last]);
+        let row = found
+            .iter()
+            .min_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+            .unwrap();
+        h.click(row.pos + egui::vec2(4.0, 6.0));
+        h.frames(3);
+        assert!(h.app.unread_view.selected.is_some(), "{theme:?}");
+        assert!(side_y > 0.0);
+        if titles[last] == CHANNEL_TITLE {
+            assert_eq!(
+                h.app.unread_view.selected.as_ref().map(|s| &s.1),
+                Some(&channel)
+            );
+        }
+        let tops = list_and_card_tops(&h, &titles);
+        let card_top = tops[last].1.expect("the card scrolled into view");
+        assert!(
+            (chaat::theme::HEADER_HEIGHT..400.0).contains(&card_top),
+            "{theme:?}: card top {card_top}"
+        );
+        assert!(h.app.unread_view.scroll_to.is_none());
+        assert_eq!(total_unread(&h), unread, "selecting reads nothing");
+    }
+}
+
+#[test]
+fn unread_sidebar_folds_muted_chats_like_the_main_pane() {
+    let mut h = Harness::new();
+    h.size.y = 1800.0;
+    h.frames(2);
+    h.act(Action::Navigate(Section::Unread));
+    calm_unread(&mut h);
+    h.app
+        .settings
+        .notify
+        .muted_chats
+        .insert(ONCALL_CHAT.to_owned());
+    h.frames(2);
+    // Closed: the group heading shows in both panes, the muted card in none.
+    assert_eq!(find_text(&h, "Muted (1)").len(), 2);
+    assert!(find_text(&h, "On-call").is_empty());
+    let head = find_text(&h, "Muted (1)")
+        .into_iter()
+        .min_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+        .unwrap()
+        .pos;
+    h.click(head + egui::vec2(4.0, 6.0));
+    assert!(h.app.unread_view.muted_open);
+    assert_eq!(find_text(&h, "On-call").len(), 2);
+}
+
 #[test]
 fn an_unread_channel_without_cached_posts_says_new_posts() {
     let mut h = Harness::new();
