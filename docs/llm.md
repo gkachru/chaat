@@ -1,9 +1,8 @@
 # Local language model (Settings › AI)
 
-Status: settings only. Chaat can be pointed at a language model server and
-tested, but it does not summarize anything yet; summaries are the next phase
-([plan](plans/2026-12-09-catch-up.md)). Until then no message text is sent to
-any model.
+Chaat can summarize the unread messages of a conversation with a language
+model that runs on this computer ([plan](plans/2026-12-09-catch-up.md)). It
+needs a model set in Settings › AI; without one nothing is ever sent.
 
 ## Local only
 
@@ -42,15 +41,52 @@ addresses that were checked.
   a chat or of a channel in the Teams tree; Remove it on this page or with
   Allow summaries.
 
+## Summaries
+
+- **Summarize** (icon button, key `S`) on an Unread card summarizes its unread
+  messages. A chat is one summary; a channel is one summary per unread thread
+  (its post plus the new replies), one line each. The answer shows in a
+  "Summary · model" block above the messages, with a turning loader and
+  "Summarizing…" while the model works. A failure shows a fixed text and
+  Retry; the server's answer to an error is never shown.
+- **Short conversations are not summarized.** When the unread text of a
+  conversation or thread adds up to under 600 characters, the card already
+  shows it whole: no button and no automatic request.
+- **Stale:** a message newer than the ones a summary covers marks it "Older
+  than the newest message", with Refresh. Summaries live in memory for the
+  run and are not saved.
+- **Automatic summaries** (Settings › AI, off by default): while the Unread
+  section shows, the visible cards that have no summary yet get one, one
+  request at a time. A failed or stale summary is not asked for again by
+  itself.
+- **Summarize all** (Unread header): summarizes every listed long card that
+  lacks a current summary, then makes one more request that combines those
+  summaries (and the plain text of short cards, with no request of their own)
+  into a digest: "Needs you" first (mentions, questions to you, urgent),
+  then the rest. The digest shows at the top of the list; a line that starts
+  with a conversation's title selects its card. Dismiss closes it.
+- **One request at a time.** Clicks and the automatic switch share one queue.
+
 ## What is sent, and what is not logged
 
-Today: nothing about messages. A model list request, and the test request
-with a fixed one-word prompt. When summaries arrive, the rules in AGENTS.md
-apply: plain text of the unread messages of one conversation, only on your
-click or when you turned automatic summaries on, never for a conversation on
-the Never summarize list.
+A summary request is one `POST {base}/chat/completions` (not streamed) to the
+local address, after the address was checked again. It carries a short fixed
+instruction and, as plain text, the conversation's kind and title, up to five
+earlier messages marked "Earlier (context)" and the unread messages, one per
+line as `Name, HH:MM: text`. Links are replaced by `[link]`; a file shows as
+`[file: name]`, a card as its title and first line, an image as `[image]`;
+there is no HTML, URL, image or attachment content. A request is at most
+24 000 bytes; when more is unread the oldest unread messages are left out and
+the text says how many. The digest request carries the per-conversation
+summaries, not the raw messages of a long conversation, with the same limit.
 
-Chaat never logs URLs beyond host and port, keys, prompts or answers.
+Only on your click, or when you turned Automatic summaries on, and never for
+a chat or channel on the Never summarize list (checked again when a queued
+request is sent). The messages come from the local cache; summaries make no
+Microsoft Graph request. Answers are only shown: Chaat never acts on them.
+
+Chaat never logs URLs beyond host and port, keys, prompts or answers, and
+their `Debug` output shows nothing.
 
 ## Permissions
 

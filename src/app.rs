@@ -54,6 +54,7 @@ mod setup;
 mod setup_events;
 mod setup_export;
 mod status;
+mod summary;
 mod typing;
 mod unified;
 mod unread_actions;
@@ -841,6 +842,12 @@ pub struct App {
     pub form_relay_key: String,
     /// Settings > AI: what the page shows beyond the saved settings.
     pub llm_ui: LlmUi,
+    /// Summaries of unread conversations, kept for the run, and the queue of
+    /// requests to the local model (docs/llm.md).
+    pub summaries: crate::summary::Summaries,
+    /// What the automatic summaries last looked at, to look again only when
+    /// it changed.
+    auto_summary_state: u64,
     pub form_status: String,
     /// How long the status message being typed lasts.
     pub status_expiry: crate::model::StatusExpiry,
@@ -964,6 +971,8 @@ impl App {
             form_relay: settings.relay_url.clone().unwrap_or_default(),
             form_relay_key: String::new(),
             llm_ui: LlmUi::new(&settings.llm),
+            summaries: Default::default(),
+            auto_summary_state: 0,
             form_status: String::new(),
             status_expiry: Default::default(),
             form_out_of_office: Default::default(),
@@ -1474,6 +1483,7 @@ impl App {
         self.remind(ctx);
         self.tick_urgent(ctx);
         self.expire_typing(ctx);
+        self.queue_auto_summaries();
         self.apply_actions(ctx);
         self.show_app_icon();
         self.save_settings();
@@ -1763,6 +1773,7 @@ impl App {
             ServiceEvent::LlmKeySaved { set, ok } => self.handle_llm_key_saved(set, ok),
             ServiceEvent::LlmModels(result) => self.handle_llm_models(result),
             ServiceEvent::LlmTested(result) => self.handle_llm_tested(result),
+            ServiceEvent::Summary { id, result } => self.handle_summary(id, result),
             ServiceEvent::Plugin {
                 id,
                 generation,
@@ -2024,6 +2035,12 @@ impl App {
             } => self.set_llm_params(temperature, max_tokens),
             Action::SetLlmAuto(on) => self.set_llm_auto(on),
             Action::SetLlmKey(key) => self.set_llm_key(key),
+            Action::SummarizeCard {
+                account,
+                conversation,
+            } => self.summarize_card(account, &conversation),
+            Action::SummarizeAll => self.summarize_all(),
+            Action::DismissDigest => self.summaries.dismiss_digest(),
             Action::LoadLlmModels => self.load_llm_models(),
             Action::TestLlm => self.test_llm(),
             Action::NeverSummarize {

@@ -363,6 +363,33 @@ impl Worker {
                     out.send(ServiceEvent::LlmTested(result));
                 });
             }
+            ServiceCommand::Summarize {
+                id,
+                base_url,
+                model,
+                temperature,
+                max_tokens,
+                prompt,
+            } => {
+                let secrets = Arc::clone(&self.secrets);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let result = super::llm::summarize(
+                        &secrets,
+                        super::llm::Ask {
+                            base_url: &base_url,
+                            model: &model,
+                            temperature,
+                            max_tokens,
+                        },
+                        &prompt,
+                        &crate::llm::system_resolver(),
+                    )
+                    .await
+                    .map(crate::summary::Private);
+                    out.send(ServiceEvent::Summary { id, result });
+                });
+            }
             ServiceCommand::StartPlugin {
                 id,
                 path,

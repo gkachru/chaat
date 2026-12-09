@@ -1390,6 +1390,15 @@ pub enum Action {
     /// Ask the model server for its models.
     LoadLlmModels,
     TestLlm,
+    /// Unread: summarize a card with the local model (each unread thread of
+    /// a channel), the ones without a current summary.
+    SummarizeCard {
+        account: usize,
+        conversation: ConversationId,
+    },
+    /// Unread: a digest of the listed cards, summarizing the long ones first.
+    SummarizeAll,
+    DismissDigest,
     /// Never summarize (true) or allow summaries of (false) a chat or
     /// channel of the account this action runs for, by chat or channel ID.
     NeverSummarize {

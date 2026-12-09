@@ -93,7 +93,7 @@ Chaat stays in control of what a plugin gets:
 | Calendar, meeting reminders, Join | ✅ Implemented |
 | Meeting recordings | ✅ Links from meeting chats, in the chat and in the Recordings section (`⌘6`), with search and sorting; open in the browser |
 | Files shared in chats and channels | ✅ The Files section (`⌘7`) lists what the cache has seen, with search, type filters and sorting; SharePoint files open in the browser |
-| Unread section | ✅ The Unread section (`⌘1`) shows each unread chat as a card with its unread messages, search, type and time filters, sorting, Mark read and Mark all read, quick reactions, Reply from a card, Snooze, and J/K/Space/R/O/Z/U keys; summaries are planned |
+| Unread section | ✅ The Unread section (`⌘1`) shows each unread chat as a card with its unread messages, search, type and time filters, sorting, Mark read and Mark all read, quick reactions, Reply from a card, Snooze, J/K/Space/R/O/S/Z/U keys, and summaries from a local model (Summarize on a card, Summarize all for a digest) |
 | Calls and meetings | ✅ In Teams on the web, in its own Edge or Chrome window beside Chaat, with the meeting chat and a call bar in Chaat; free, since the call runs in Microsoft's client ([how](docs/calling.md)) |
 | Presence, photos | ✅ Implemented |
 | Light, dark and system themes, 8 palettes, keyboard shortcuts, tray | ✅ Implemented |
@@ -102,7 +102,7 @@ Chaat stays in control of what a plugin gets:
 | Real-time updates | ✅ On open, focus and refresh. ✅ Push through a self-hostable `chaat-relay`, or through a push relay plugin with a `cloudflared` tunnel instead of a hosted relay, since Microsoft forbids polling ([why](docs/realtime.md)) |
 | Multiple accounts with a Unified view, setting your availability and status message | ✅ Implemented ([above](#every-account-in-one-window)) |
 | Pinned chats | ✅ On this device, in each account and in Unified Chats; Teams has no API to sync them |
-| Local language model settings (Settings › AI) | ⚠️ Point Chaat at Ollama, LM Studio or another OpenAI-compatible server on this computer; other addresses are refused. Summaries come later ([details](docs/llm.md)) |
+| Local language model settings (Settings › AI) | ⚠️ Point Chaat at Ollama, LM Studio or another OpenAI-compatible server on this computer; other addresses are refused. Unread cards can be summarized by that model, on your click or automatically when you turn that on ([details](docs/llm.md)). Not run against a real model yet |
 | Out of office (automatic replies) | ✅ In Settings and an account's menu, for accounts with an Exchange Online mailbox |
 | Typing indicators | ⚠️ Through an optional plugin, since Graph has no typing API; chats only. Tested headless and with fake plugins, not live ([how](docs/plugins.md#typing-indicators)) |
 | Read receipts | ⚠️ Through an optional plugin, since Graph has no read state for other people; 1:1 and group chats of up to 20 people. Tested headless and with fake plugins, not live ([how](docs/plugins.md#read-receipts)) |

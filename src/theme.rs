@@ -105,6 +105,7 @@ fastframe_icons::icons! {
         Quote => "quote",
         List => "list",
         ListOrdered => "list-ordered",
+        Sparkles => "sparkles",
     }
 }
 

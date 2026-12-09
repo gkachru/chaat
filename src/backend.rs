@@ -126,6 +126,18 @@ pub enum ServiceCommand {
         base_url: String,
         model: String,
     },
+    /// Asks the local model server for one summary: the plain text the
+    /// interface built (never logged) and the settings to ask with. The
+    /// address is checked again before the request. Answered with `Summary`
+    /// carrying the same `id`.
+    Summarize {
+        id: u64,
+        base_url: String,
+        model: String,
+        temperature: f32,
+        max_tokens: u32,
+        prompt: crate::summary::Prompt,
+    },
     /// Launch (or relaunch) one plugin of the plugin list. Replaces only the
     /// host with this id.
     StartPlugin {
@@ -420,6 +432,12 @@ pub enum ServiceEvent {
     LlmModels(Result<Vec<String>, String>),
     /// Whether the model server answered the test, or a fixed error text.
     LlmTested(Result<(), String>),
+    /// The model's answer to `Summarize` `id` (text only, never logged), or
+    /// a fixed error text.
+    Summary {
+        id: u64,
+        result: Result<crate::summary::Private, String>,
+    },
     /// Something a plugin did, by the plugin's id.
     Plugin {
         id: String,

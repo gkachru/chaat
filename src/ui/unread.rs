@@ -130,28 +130,7 @@ fn chat_id(card: &Card) -> &str {
 /// The cards the filter lets through, in order, owned so the view can change
 /// its own state while it draws.
 fn shown(app: &App) -> (Vec<Card>, Vec<Card>) {
-    let view = &app.unread_view;
-    let all: Vec<Card> = if view.snoozed {
-        app.snoozed_cards()
-            .into_iter()
-            .map(|(card, _)| card)
-            .collect()
-    } else {
-        app.unread_cards()
-    };
-    let now = crate::time::now();
-    let visible = logic::visible(
-        &all,
-        &view.filter,
-        view.sort,
-        now,
-        crate::time::local_offset_ms(now),
-    );
-    let (muted, loud): (Vec<&Card>, Vec<&Card>) = visible.into_iter().partition(|c| c.muted);
-    (
-        loud.into_iter().cloned().collect(),
-        muted.into_iter().cloned().collect(),
-    )
+    app.visible_unread()
 }
 
 fn kind_icon(kind: CardKind) -> Icon {
@@ -760,6 +739,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .collect();
                     actions.push(Action::OpenMarkAllRead(chats));
                 }
+                let busy = app.summaries.digest.as_ref().is_some_and(|d| d.busy());
+                if app.summaries_on() && !busy {
+                    let digest = widgets::pill(ui, &palette, Icon::Sparkles, "Summarize all", false)
+                        .on_hover_text(
+                            "Summarize the long conversations with your local model, then list what needs you",
+                        );
+                    widgets::on_click(&digest, &mut actions, Action::SummarizeAll);
+                }
             }
         });
     });
@@ -790,11 +777,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut scrolled = false;
     // The reply box is taken out while the cards draw, and put back after.
     let mut reply = app.unread_view.reply.take();
+    let mut jump = None;
     egui::ScrollArea::vertical()
         .id_salt("unread-cards")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_width(width);
+            if !snoozed_mode {
+                digest_block(ui, app, &mut actions, &mut jump);
+            }
             for card in &loud {
                 let expanded = app.unread_view.expanded.contains(&key(card));
                 let read = app
@@ -866,6 +857,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if scrolled {
         app.unread_view.scroll_to = None;
     }
+    if let Some(target) = jump {
+        app.unread_view.selected = Some(target.clone());
+        app.unread_view.scroll_to = Some(target);
+    }
     if let Some(card_key) = toggle_card
         && !app.unread_view.expanded.remove(&card_key)
     {
@@ -917,6 +912,7 @@ fn draw_card(
                     actions.extend(open_actions(card, active));
                 }
                 ui.add_space(8.0);
+                summary_blocks(ui, app, card, actions);
                 let hidden = card.messages.len().saturating_sub(SHOWN);
                 let first = if expanded { 0 } else { hidden };
                 ui.scope(|ui| {
@@ -983,6 +979,7 @@ fn draw_card(
                     &palette,
                     card,
                     me,
+                    app.card_needs_summary(card),
                     snooze,
                     app.unread_view.snoozed,
                     read,
@@ -1039,6 +1036,7 @@ fn action_row(
     palette: &theme::Palette,
     card: &Card,
     me: &str,
+    summarize: bool,
     snooze: Option<&crate::unread::Snooze>,
     snoozed_mode: bool,
     read: bool,
@@ -1115,12 +1113,221 @@ fn action_row(
                         });
                     }
                 }
+                if summarize {
+                    let button = action_button(
+                        ui,
+                        palette,
+                        Icon::Sparkles,
+                        "Summarize",
+                        "Summarize the new messages with your local model (S)",
+                    );
+                    widgets::on_click(&button, actions, summarize_action(card));
+                }
             }
             if card.can_react() && snooze.is_none() {
                 reaction_buttons(ui, palette, card, me, actions);
             }
         },
     );
+}
+
+fn summarize_action(card: &Card) -> Action {
+    Action::SummarizeCard {
+        account: card.account,
+        conversation: card.conversation.clone(),
+    }
+}
+
+/// The wait for the model: the turning loader and a short line.
+fn summarizing(ui: &mut egui::Ui, palette: &theme::Palette) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        widgets::spinner(ui, palette.dim, 14.0, "Waiting for the local model");
+        ui.label(
+            egui::RichText::new("Summarizing…")
+                .font(theme::regular(12.0))
+                .color(palette.dim),
+        );
+    });
+}
+
+/// A failed request: the fixed error text and Retry.
+fn summary_error(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    error: &str,
+    retry: Action,
+    actions: &mut Vec<Action>,
+) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(error)
+                .font(theme::regular(13.0))
+                .color(palette.danger),
+        )
+        .wrap(),
+    );
+    ui.add_space(6.0);
+    let button = widgets::pill(ui, palette, Icon::Refresh, "Retry", false)
+        .on_hover_text("Ask the model again");
+    widgets::on_click(&button, actions, retry);
+}
+
+/// The summaries of a card, above its messages: one block for a chat, one
+/// per thread (a line each) for a channel. Only for requests that exist, so
+/// a card nobody summarized looks as before.
+fn summary_blocks(ui: &mut egui::Ui, app: &App, card: &Card, actions: &mut Vec<Action>) {
+    if !app.card_may_summarize(card) {
+        return;
+    }
+    let palette = app.palette;
+    let account = app.summary_account(card.account);
+    for unit in crate::summary::units(card, &account) {
+        let Some(entry) = app.summaries.get(&unit.key) else {
+            continue;
+        };
+        egui::Frame::new()
+            .fill(palette.surface_hover)
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if let Some(heading) = &unit.heading {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(heading)
+                                .font(theme::semibold(12.0))
+                                .color(palette.secondary),
+                        )
+                        .truncate(),
+                    );
+                    ui.add_space(4.0);
+                }
+                match &entry.state {
+                    crate::summary::State::Pending => summarizing(ui, &palette),
+                    crate::summary::State::Failed(error) => {
+                        summary_error(ui, &palette, error, summarize_action(card), actions);
+                    }
+                    crate::summary::State::Done(text) => {
+                        let stale = entry.stale(&unit.source.covers());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                            ui.label(
+                                egui::RichText::new(format!("Summary · {}", entry.model))
+                                    .font(theme::regular(12.0))
+                                    .color(palette.dim),
+                            );
+                            if stale {
+                                ui.label(
+                                    egui::RichText::new("Older than the newest message")
+                                        .font(theme::regular(12.0))
+                                        .color(palette.warning),
+                                );
+                                let refresh =
+                                    widgets::pill(ui, &palette, Icon::Refresh, "Refresh", false)
+                                        .on_hover_text("Summarize again, with the newest messages");
+                                widgets::on_click(&refresh, actions, summarize_action(card));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&text.0)
+                                    .font(theme::regular(13.0))
+                                    .color(palette.text),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
+            });
+        ui.add_space(8.0);
+    }
+}
+
+/// The digest of Summarize all, above the cards: a heading with Dismiss,
+/// then the wait, the error with Retry, or the lines. A line that names a
+/// conversation selects its card (`jump`).
+fn digest_block(
+    ui: &mut egui::Ui,
+    app: &App,
+    actions: &mut Vec<Action>,
+    jump: &mut Option<(usize, ConversationId)>,
+) {
+    use crate::summary::Stage;
+    let Some(digest) = &app.summaries.digest else {
+        return;
+    };
+    let palette = app.palette;
+    egui::Frame::new()
+        .fill(palette.surface)
+        .stroke(egui::Stroke::new(1.0, palette.outline))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let title = match &digest.stage {
+                    Stage::Done { model, .. } => format!("Digest · {model}"),
+                    _ => "Digest".to_owned(),
+                };
+                ui.label(
+                    egui::RichText::new(title)
+                        .font(theme::semibold(15.0))
+                        .color(palette.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let close =
+                        action_button(ui, &palette, Icon::Close, "Dismiss", "Dismiss the digest");
+                    widgets::on_click(&close, actions, Action::DismissDigest);
+                });
+            });
+            ui.add_space(8.0);
+            match &digest.stage {
+                Stage::Collecting | Stage::Asking => summarizing(ui, &palette),
+                Stage::Failed(error) => {
+                    summary_error(ui, &palette, error, Action::SummarizeAll, actions);
+                }
+                Stage::Done { lines, .. } => {
+                    for line in lines {
+                        if line.heading {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(&line.text)
+                                    .font(theme::semibold(13.0))
+                                    .color(palette.dim),
+                            );
+                            continue;
+                        }
+                        let label = egui::Label::new(
+                            egui::RichText::new(&line.text)
+                                .font(theme::regular(13.0))
+                                .color(palette.text),
+                        )
+                        .wrap();
+                        match line.target.and_then(|i| digest.cards.get(i)) {
+                            Some(card) => {
+                                let response = ui
+                                    .add(label.sense(Sense::click()))
+                                    .on_hover_text("Show this conversation")
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if response.clicked() {
+                                    *jump = Some((
+                                        card.target.account,
+                                        card.target.conversation.clone(),
+                                    ));
+                                }
+                            }
+                            None => {
+                                ui.add(label);
+                            }
+                        }
+                        ui.add_space(2.0);
+                    }
+                }
+            }
+        });
+    ui.add_space(10.0);
 }
 
 /// Scrolls the main pane to `card` when the sidebar asked for it.
@@ -1724,7 +1931,8 @@ fn card_avatar(ui: &mut egui::Ui, app: &App, card: &Card, rect: egui::Rect) -> b
 }
 
 /// Keys of the Unread section: J and K move the selection, Space marks the
-/// selected card read and moves on, R replies, O opens, Z snoozes, U undoes
+/// selected card read and moves on, R replies, O opens, S summarizes, Z
+/// snoozes, U undoes
 /// the last Mark read. Only while the section shows and no text field has the
 /// keyboard.
 pub fn keys(app: &mut App, ctx: &egui::Context) {
@@ -1739,7 +1947,7 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
     let pressed = |key: egui::Key| {
         ctx.input_mut(|i| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, key))
     };
-    let (j, k, space, r, o, z, u) = (
+    let (j, k, space, r, o, z, u, s) = (
         pressed(egui::Key::J),
         pressed(egui::Key::K),
         pressed(egui::Key::Space),
@@ -1747,8 +1955,9 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         pressed(egui::Key::O),
         pressed(egui::Key::Z),
         pressed(egui::Key::U),
+        pressed(egui::Key::S),
     );
-    if !(j || k || space || r || o || z || u) {
+    if !(j || k || space || r || o || z || u || s) {
         return;
     }
     if u {
@@ -1819,6 +2028,10 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
             text: String::new(),
             focus: true,
         });
+        app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
+    }
+    if s && !read && app.card_needs_summary(card) {
+        app.actions.push(summarize_action(card));
         app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
     }
     if z && !read {

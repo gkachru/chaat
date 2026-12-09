@@ -63,6 +63,39 @@ pub(super) async fn test(
         .map_err(|error| error.text())
 }
 
+/// What a summary request asks with.
+pub(super) struct Ask<'a> {
+    pub base_url: &'a str,
+    pub model: &'a str,
+    pub temperature: f32,
+    pub max_tokens: u32,
+}
+
+/// One summary: the model's answer to `prompt`. The address is checked
+/// before the request, and a prompt over the size limit is refused.
+pub(super) async fn summarize(
+    secrets: &Arc<dyn SecretStore>,
+    ask: Ask<'_>,
+    prompt: &crate::summary::Prompt,
+    resolver: &Resolver,
+) -> Result<String, String> {
+    if prompt.bytes() > crate::summary::MAX_BYTES {
+        return Err("The text to summarize is too long.".to_owned());
+    }
+    let key = key(secrets).await;
+    llm::chat(
+        ask.base_url,
+        key.as_deref(),
+        ask.model,
+        ask.temperature,
+        ask.max_tokens,
+        &prompt.messages(),
+        resolver,
+    )
+    .await
+    .map_err(|error| error.text())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +136,55 @@ mod tests {
         assert_eq!(
             models(&store, &base, &resolver).await,
             Ok(vec!["m".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_summary_is_the_models_answer_and_sends_the_stored_key() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer sekret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"choices": [{"message": {"content": "A short summary."}}]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        store.write(LLM_KEY, "sekret").unwrap();
+        let base = format!("{}/v1", server.uri());
+        let prompt = crate::summary::Prompt {
+            system: "s".into(),
+            user: "u".into(),
+        };
+        let ask = || Ask {
+            base_url: &base,
+            model: "m",
+            temperature: 0.2,
+            max_tokens: 100,
+        };
+        assert_eq!(
+            summarize(&store, ask(), &prompt, &llm::system_resolver()).await,
+            Ok("A short summary.".to_owned())
+        );
+        // A prompt over the limit is refused without a request.
+        let big = crate::summary::Prompt {
+            system: "s".into(),
+            user: "x".repeat(crate::summary::MAX_BYTES),
+        };
+        assert!(
+            summarize(&store, ask(), &big, &llm::system_resolver())
+                .await
+                .is_err()
+        );
+        let remote = Ask {
+            base_url: "https://api.example.com/v1",
+            ..ask()
+        };
+        assert_eq!(
+            summarize(&store, remote, &prompt, &llm::system_resolver()).await,
+            Err("Chaat only talks to a model on this computer".to_owned())
         );
     }
 

@@ -20,6 +20,11 @@ use serde_json::json;
 
 /// How long a request may take.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a summary may take: a model on a laptop can be slow.
+const CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+/// How much of an error body is read to tell a missing model from other
+/// errors. It is never shown or logged.
+const ERROR_PEEK: usize = 8192;
 /// The largest answer Chaat reads.
 const MAX_ANSWER: usize = 2_000_000;
 
@@ -65,7 +70,7 @@ impl LlmError {
             Self::Timeout => "The model server did not answer in time.".into(),
             Self::Network => "Could not reach the model server.".into(),
             Self::Http(status) => format!("The model server answered HTTP {status}."),
-            Self::ModelMissing => "The model server does not have that model.".into(),
+            Self::ModelMissing => "Model not found: check the model name in Settings › AI.".into(),
             Self::Answer => "The model server's answer was not understood.".into(),
         }
     }
@@ -195,7 +200,7 @@ pub async fn models(
     key: Option<&str>,
     resolver: &Resolver,
 ) -> Result<Vec<String>, LlmError> {
-    let body = request(base, key, resolver, "models", None).await?;
+    let body = request(base, key, resolver, "models", None, TIMEOUT).await?;
     let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| LlmError::Answer)?;
     let list = value
         .get("data")
@@ -225,13 +230,75 @@ pub async fn test(
         "max_tokens": 1,
         "stream": false,
     });
-    request(base, key, resolver, "chat/completions", Some(body))
+    request(base, key, resolver, "chat/completions", Some(body), TIMEOUT)
         .await
         .map(|_| ())
         .map_err(|error| match error {
             LlmError::Http(404) => LlmError::ModelMissing,
             other => other,
         })
+}
+
+/// One message of a chat completion request.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    /// `system` or `user`.
+    pub role: &'static str,
+    pub content: String,
+}
+
+impl std::fmt::Debug for ChatMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChatMessage(…)")
+    }
+}
+
+/// One chat completion (`POST {base}/chat/completions`, not streamed): the
+/// text of the first choice, trimmed. A missing model is `ModelMissing`
+/// (HTTP 404, or HTTP 400 naming the model), without quoting the answer.
+pub async fn chat(
+    base: &str,
+    key: Option<&str>,
+    model: &str,
+    temperature: f32,
+    max_tokens: u32,
+    messages: &[ChatMessage],
+    resolver: &Resolver,
+) -> Result<String, LlmError> {
+    let body = json!({
+        "model": model.trim(),
+        "messages": messages
+            .iter()
+            .map(|m| json!({"role": m.role, "content": m.content}))
+            .collect::<Vec<_>>(),
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": false,
+    });
+    let bytes = request(
+        base,
+        key,
+        resolver,
+        "chat/completions",
+        Some(body),
+        CHAT_TIMEOUT,
+    )
+    .await
+    .map_err(|error| match error {
+        LlmError::Http(404) => LlmError::ModelMissing,
+        other => other,
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| LlmError::Answer)?;
+    let text = value
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(|content| content.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or(LlmError::Answer)?;
+    Ok(text.to_owned())
 }
 
 /// One request to `{base}/{path}`: a GET, or a POST of `body`.
@@ -241,6 +308,7 @@ async fn request(
     resolver: &Resolver,
     path: &str,
     body: Option<serde_json::Value>,
+    timeout: Duration,
 ) -> Result<Vec<u8>, LlmError> {
     let (target, addresses) = verify(base, resolver).await?;
     let url = format!("{}/{path}", target.url.as_str().trim_end_matches('/'));
@@ -256,12 +324,13 @@ async fn request(
         // A system proxy is not this computer.
         .no_proxy()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(TIMEOUT);
+        .timeout(timeout);
     if let Some(name) = &target.name {
         // Connect to the addresses that were checked, not to a second lookup.
         client = client.resolve_to_addrs(name, &addresses);
     }
     let client = client.build().map_err(|_| LlmError::Network)?;
+    let body_is_some = body.is_some();
     let mut request = match body {
         Some(body) => client.post(&url).json(&body),
         None => client.get(&url),
@@ -272,6 +341,18 @@ async fn request(
     let response = request.send().await.map_err(classify)?;
     let status = response.status();
     if !status.is_success() {
+        if status.as_u16() == 400 && body_is_some {
+            // Some servers answer a wrong model name with 400 and a message
+            // naming it. Only the fact is kept, not the text.
+            let peek = response.bytes().await.unwrap_or_default();
+            let peek = &peek[..peek.len().min(ERROR_PEEK)];
+            if String::from_utf8_lossy(peek)
+                .to_ascii_lowercase()
+                .contains("model")
+            {
+                return Err(LlmError::ModelMissing);
+            }
+        }
         return Err(LlmError::Http(status.as_u16()));
     }
     if response
@@ -507,6 +588,184 @@ mod tests {
         );
         assert_eq!(test(&base, None, None, &resolver).await, Ok(()));
         assert_eq!(test(&base, None, Some("  "), &resolver).await, Ok(()));
+    }
+
+    fn ask(text: &str) -> Vec<ChatMessage> {
+        vec![
+            ChatMessage {
+                role: "system",
+                content: "be brief".into(),
+            },
+            ChatMessage {
+                role: "user",
+                content: text.into(),
+            },
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_chat_answer_is_the_first_choice_trimmed_and_the_key_goes_only_when_set() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer sekret"))
+            .and(wiremock::matchers::body_partial_json(json!({
+                "model": "llama3",
+                "stream": false,
+                "max_tokens": 400,
+                "messages": [
+                    {"role": "system", "content": "be brief"},
+                    {"role": "user", "content": "hello"}
+                ]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"role": "assistant", "content": "  Done.\n"}}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"content": "No key"}}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let base = format!("{}/v1", server.uri());
+        let resolver = system_resolver();
+        let messages = ask("hello");
+        assert_eq!(
+            chat(
+                &base,
+                Some("sekret"),
+                " llama3 ",
+                0.2,
+                400,
+                &messages,
+                &resolver
+            )
+            .await,
+            Ok("Done.".to_owned())
+        );
+        assert_eq!(
+            chat(&base, None, "llama3", 0.2, 400, &messages, &resolver).await,
+            Ok("No key".to_owned())
+        );
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests[1].headers.get("authorization").is_none());
+    }
+
+    #[tokio::test]
+    async fn chat_failures_are_fixed_texts_and_a_missing_model_is_named() {
+        let server = MockServer::start().await;
+        let on = |p: &str, response: ResponseTemplate| {
+            Mock::given(method("POST"))
+                .and(path(p.to_owned()))
+                .respond_with(response)
+        };
+        on(
+            "/a/chat/completions",
+            ResponseTemplate::new(404).set_body_string("nope: secret prompt"),
+        )
+        .mount(&server)
+        .await;
+        on(
+            "/b/chat/completions",
+            ResponseTemplate::new(400).set_body_string(r#"{"error":"Model 'x' not found"}"#),
+        )
+        .mount(&server)
+        .await;
+        on(
+            "/c/chat/completions",
+            ResponseTemplate::new(400).set_body_string("bad json"),
+        )
+        .mount(&server)
+        .await;
+        on(
+            "/d/chat/completions",
+            ResponseTemplate::new(500).set_body_string("secret prompt"),
+        )
+        .mount(&server)
+        .await;
+        on(
+            "/e/chat/completions",
+            ResponseTemplate::new(200).set_body_json(json!({"choices": []})),
+        )
+        .mount(&server)
+        .await;
+        on(
+            "/f/chat/completions",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"choices": [{"message": {"content": "  "}}]})),
+        )
+        .mount(&server)
+        .await;
+        let resolver = system_resolver();
+        let messages = ask("hello");
+        let run = |p: &str| {
+            let base = format!("{}/{p}", server.uri());
+            let resolver = resolver.clone();
+            let messages = messages.clone();
+            async move { chat(&base, None, "m", 0.2, 400, &messages, &resolver).await }
+        };
+        assert_eq!(run("a").await, Err(LlmError::ModelMissing));
+        assert_eq!(run("b").await, Err(LlmError::ModelMissing));
+        assert_eq!(run("c").await, Err(LlmError::Http(400)));
+        let error = run("d").await.unwrap_err();
+        assert_eq!(error, LlmError::Http(500));
+        assert!(!error.text().contains("secret"));
+        assert_eq!(run("e").await, Err(LlmError::Answer));
+        assert_eq!(run("f").await, Err(LlmError::Answer));
+        assert!(LlmError::ModelMissing.text().starts_with("Model not found"));
+        assert!(!LlmError::ModelMissing.text().contains("secret"));
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        assert_eq!(
+            chat(
+                &format!("http://127.0.0.1:{closed}/v1"),
+                None,
+                "m",
+                0.2,
+                4,
+                &messages,
+                &resolver
+            )
+            .await,
+            Err(LlmError::Refused)
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_refuses_a_non_local_address_before_any_request() {
+        let resolver = system_resolver();
+        for base in [
+            "https://api.example.com/v1",
+            "http://10.0.0.5:11434/v1",
+            "http://0.0.0.0:1/v1",
+        ] {
+            assert_eq!(
+                chat(base, Some("sekret"), "m", 0.2, 4, &ask("hi"), &resolver).await,
+                Err(LlmError::Address(LocalError::NotLocal)),
+                "{base}"
+            );
+        }
+        // A name that resolves elsewhere is refused too.
+        assert_eq!(
+            chat(
+                "http://localhost:1/v1",
+                None,
+                "m",
+                0.2,
+                4,
+                &ask("hi"),
+                &fixed(&["10.0.0.5"])
+            )
+            .await,
+            Err(LlmError::Address(LocalError::NotLocal))
+        );
     }
 
     #[test]

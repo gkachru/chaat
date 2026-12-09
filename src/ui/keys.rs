@@ -29,6 +29,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Space", "Mark the selected card read and select the next"),
             ("R", "Reply from the selected card"),
             ("O", "Open the selected card"),
+            ("S", "Summarize the selected card"),
             ("Z", "Snooze the selected card"),
             ("U", "Undo the last Mark read"),
         ],

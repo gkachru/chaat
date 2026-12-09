@@ -457,6 +457,8 @@ fn every_settings_page_draws_in_both_themes_and_widths() {
 #[test]
 fn settings_replace_the_content_and_close_like_a_page() {
     let mut h = Harness::new();
+    // Tall enough for every group of the shortcuts page.
+    h.size.y = 880.0;
     h.act(Action::OpenSettings);
     assert_eq!(h.app.settings_page, Some(SettingsPage::Account));
     assert_eq!(h.app.overlay, None);
@@ -11582,4 +11584,262 @@ fn waiting_on_the_model_shows_a_turning_spinner_and_why() {
             h.repaint_after
         );
     }
+}
+
+// -- Unread: summaries and the digest --------------------------------------------
+
+fn long_text() -> String {
+    "word ".repeat(130)
+}
+
+/// The Unread section with a model set and the on-call card holding `texts`.
+fn open_unread_with_model(width: f32, theme: &ThemeChoice, texts: &[String]) -> Harness {
+    let mut h = open_unread(width, theme);
+    clear_unread_overlays(&mut h);
+    h.app.settings.llm.model = "llama3".into();
+    let now = chaat::time::now();
+    let messages = texts
+        .iter()
+        .enumerate()
+        .map(|(n, text)| {
+            card_message(
+                &format!("m{n}"),
+                "Hedy",
+                "u-hedy",
+                now - 100_000 + n as i64,
+                text,
+            )
+        })
+        .collect();
+    set_oncall_unread(&mut h, messages);
+    h.frames(3);
+    h
+}
+
+fn button_labels(h: &mut Harness) -> Vec<String> {
+    labelled_buttons(h).into_iter().map(|b| b.0).collect()
+}
+
+fn answer(h: &mut Harness, text: &str) {
+    let id = h.app.summaries.running().expect("a request is out");
+    h.app
+        .handle_summary(id, Ok(chaat::summary::Private(text.into())));
+    h.frames(3);
+}
+
+#[test]
+fn the_summarize_button_shows_only_for_long_cards_with_a_model() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            // Long, but no model: nothing about summaries.
+            let mut h = open_unread_with_model(width, &theme, &[long_text()]);
+            h.app.settings.llm.model.clear();
+            h.frames(2);
+            let labels = button_labels(&mut h);
+            assert!(!labels.iter().any(|l| l == "Summarize"), "{what}");
+            assert!(find_text(&h, "Summarize all").is_empty(), "{what}");
+            // A model and a long card: the button, and Summarize all.
+            h.app.settings.llm.model = "llama3".into();
+            h.frames(2);
+            let labels = button_labels(&mut h);
+            assert!(
+                labels.iter().any(|l| l == "Summarize"),
+                "{what}: {labels:?}"
+            );
+            assert!(!find_text(&h, "Summarize all").is_empty(), "{what}");
+            assert_text_fits(&h, width, &what);
+            // Short messages: no button on the card.
+            let mut h = open_unread_with_model(
+                width,
+                &theme,
+                &["a short one".to_owned(), "and another".to_owned()],
+            );
+            let labels = button_labels(&mut h);
+            assert!(
+                !labels.iter().any(|l| l == "Summarize"),
+                "{what}: {labels:?}"
+            );
+            // Never summarize hides it again on a long card.
+            let mut h = open_unread_with_model(width, &theme, &[long_text()]);
+            let account = h.app.id.clone().unwrap_or_default();
+            h.app
+                .settings
+                .llm
+                .never_summarize
+                .entry(account)
+                .or_default()
+                .insert(ONCALL_CHAT.into());
+            h.frames(2);
+            let labels = button_labels(&mut h);
+            assert!(!labels.iter().any(|l| l == "Summarize"), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_summary_waits_with_the_loader_then_shows_with_the_model_and_goes_stale() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            let mut h = open_unread_with_model(width, &theme, &[long_text()]);
+            h.frames(30);
+            assert!(
+                h.repaint_after > chaat::ui::widgets::SPINNER_FRAME,
+                "settled: {:?}",
+                h.repaint_after
+            );
+            click_button(&mut h, "Summarize");
+            assert!(h.app.summaries.running().is_some(), "{what}");
+            h.frames(2);
+            assert!(!find_text(&h, "Summarizing…").is_empty(), "{what}");
+            assert!(
+                h.repaint_after <= chaat::ui::widgets::SPINNER_FRAME,
+                "the loader turns: {:?}",
+                h.repaint_after
+            );
+            assert_text_fits(&h, width, &what);
+            // The button is gone while the request is out.
+            assert!(!button_labels(&mut h).iter().any(|l| l == "Summarize"));
+            answer(&mut h, "Hedy asks for a review before Friday.");
+            assert!(find_text(&h, "Summarizing…").is_empty(), "{what}");
+            assert!(!find_text(&h, "Summary · llama3").is_empty(), "{what}");
+            assert!(
+                !find_text(&h, "Hedy asks for a review before Friday.").is_empty(),
+                "{what}"
+            );
+            assert!(find_text(&h, "Older than the newest message").is_empty());
+            assert_text_fits(&h, width, &what);
+            assert!(
+                h.repaint_after > chaat::ui::widgets::SPINNER_FRAME,
+                "nothing turns once it is answered: {:?}",
+                h.repaint_after
+            );
+            // A newer message marks it stale; Refresh asks again.
+            let now = chaat::time::now();
+            h.app
+                .unread_messages
+                .get_mut(&ConversationId::Chat(ONCALL_CHAT.into()))
+                .unwrap()
+                .push(card_message("new", "Hedy", "u-hedy", now, "one more thing"));
+            h.frames(3);
+            assert!(
+                !find_text(&h, "Older than the newest message").is_empty(),
+                "{what}"
+            );
+            assert_text_fits(&h, width, &what);
+            click_text(&mut h, "Refresh");
+            assert!(h.app.summaries.running().is_some(), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_summary_shows_the_error_with_retry() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            let mut h = open_unread_with_model(width, &theme, &[long_text()]);
+            click_button(&mut h, "Summarize");
+            let id = h.app.summaries.running().unwrap();
+            h.app.handle_summary(
+                id,
+                Err("Connection refused: is the model server running?".into()),
+            );
+            h.frames(3);
+            let error = find_text(&h, "Connection refused: is the model server running?");
+            assert_eq!(error.len(), 1, "{what}");
+            assert_eq!(shape_color(error[0]), h.app.palette.danger, "{what}");
+            assert_text_fits(&h, width, &what);
+            click_text(&mut h, "Retry");
+            assert!(h.app.summaries.running().is_some(), "{what}");
+            assert!(find_text(&h, "Retry").is_empty());
+        }
+    }
+}
+
+/// Summarize all on the on-call card, answered: the digest is showing.
+fn digest_harness(width: f32, theme: &ThemeChoice) -> (Harness, String) {
+    let mut h = open_unread_with_model(width, theme, &[long_text()]);
+    let title = {
+        let me = h.app.me().to_owned();
+        h.app
+            .chats
+            .iter()
+            .find(|c| c.id == ONCALL_CHAT)
+            .unwrap()
+            .title(&me)
+    };
+    click_text(&mut h, "Summarize all");
+    // First the card's own summary, then one digest request.
+    assert!(!find_text(&h, "Digest").is_empty());
+    assert!(!find_text(&h, "Summarizing…").is_empty());
+    answer(&mut h, "Hedy needs a decision.");
+    assert!(h.app.summaries.running().is_some(), "the digest request");
+    answer(
+        &mut h,
+        &format!(
+            "**Needs you**\n- **{title}**: decide by Friday\nEverything else:\n- Nobody: stray line"
+        ),
+    );
+    (h, title)
+}
+
+#[test]
+fn summarize_all_shows_a_digest_whose_lines_select_their_card() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            let (mut h, title) = digest_harness(width, &theme);
+            assert_eq!(find_text(&h, "Needs you").len(), 1, "{what}");
+            assert!(!find_text(&h, "Digest · llama3").is_empty(), "{what}");
+            let line = format!("{title}: decide by Friday");
+            assert_eq!(
+                find_text(&h, &line).len(),
+                1,
+                "{what}: {:?}",
+                painted_texts(&h)
+            );
+            assert!(!find_text(&h, "Nobody: stray line").is_empty());
+            assert_text_fits(&h, width, &what);
+            // The line selects its card.
+            h.app.unread_view.selected = None;
+            click_text(&mut h, &line);
+            assert_eq!(
+                h.app.unread_view.selected.as_ref().map(|s| &s.1),
+                Some(&ConversationId::Chat(ONCALL_CHAT.into())),
+                "{what}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_digest_can_be_dismissed() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            let (mut h, _) = digest_harness(width, &theme);
+            click_button(&mut h, "Dismiss");
+            assert!(h.app.summaries.digest.is_none(), "{what}");
+            assert!(find_text(&h, "Needs you").is_empty(), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_digest_offers_retry_and_nothing_is_sent_without_a_click() {
+    let mut h = open_unread_with_model(1280.0, &ThemeChoice::Dark, &[long_text()]);
+    // Nothing goes out until the person clicks, with the switch off.
+    h.frames(5);
+    assert!(h.app.summaries.running().is_none());
+    click_text(&mut h, "Summarize all");
+    answer(&mut h, "A summary.");
+    let id = h.app.summaries.running().unwrap();
+    h.app
+        .handle_summary(id, Err("The model server did not answer in time.".into()));
+    h.frames(3);
+    assert!(!find_text(&h, "The model server did not answer in time.").is_empty());
+    click_text(&mut h, "Retry");
+    assert!(h.app.summaries.digest.as_ref().is_some_and(|d| d.busy()));
 }
