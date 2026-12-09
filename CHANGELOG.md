@@ -4,6 +4,17 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.10.1 (2026-12-09)
+
+### Added
+
+- The app icon shows what is waiting, as in Teams. On Windows the taskbar
+  button has a red badge with the number of unread chats across all
+  accounts, or a dot for your status when nothing is unread. On Ubuntu the
+  dock icon shows the unread count. With "Keep running" on, the tray icon
+  shows your status, and its tooltip both. Your status is as of Chaat's
+  last update, so a change made elsewhere can show late.
+
 ## 0.10.0 (2026-12-09)
 
 ### Added
