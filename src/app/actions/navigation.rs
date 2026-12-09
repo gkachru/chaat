@@ -10,6 +10,8 @@ impl App {
                 // Cards marked read stay listed only for the visit.
                 self.unread_view.read.clear();
                 self.unread_view.kept.clear();
+                self.unread_view.undo.clear();
+                self.unread_view.reply = None;
             }
             self.section = section;
             self.open = match (section, &self.open) {

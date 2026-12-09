@@ -1095,6 +1095,47 @@ pub fn account_picker(ui: &mut Ui, app: &App, label: &str) -> Option<usize> {
     picked
 }
 
+/// A quick-reaction emoji: highlighted when the person has reacted with it,
+/// and lit up under the pointer.
+pub fn emoji_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    emoji: &str,
+    size: egui::Vec2,
+    font_size: f32,
+    color: egui::Color32,
+    on: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered() || response.has_focus();
+        let fill = match (on, hovered) {
+            (true, _) => Some(palette.highlight),
+            (false, true) => Some(palette.surface_hover),
+            (false, false) => None,
+        };
+        if let Some(fill) = fill {
+            ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        }
+        if on && hovered {
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, palette.outline),
+                egui::StrokeKind::Inside,
+            );
+        }
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            emoji,
+            egui::FontId::proportional(font_size),
+            color,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 #[cfg(test)]
 mod account_tile_tests {
     use super::*;

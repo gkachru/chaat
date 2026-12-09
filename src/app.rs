@@ -55,6 +55,7 @@ mod setup_export;
 mod status;
 mod typing;
 mod unified;
+mod unread_actions;
 mod unread_channels;
 pub use calls::Docked;
 pub use history::HistoryLayout;
@@ -402,6 +403,8 @@ pub struct Account {
     /// person last opened them, from a live updates plugin. Local only:
     /// Graph keeps no read state for channels.
     pub unread_channels: crate::unread::Posts,
+    /// Unread cards hidden until a time (chat or thread id). Local only.
+    pub snoozes: crate::unread::Snoozes,
     /// What the cache holds of each unread channel's new posts, grouped by
     /// thread (a local query, see `AccountCommand::UnreadPosts`).
     pub unread_threads: HashMap<ConversationId, Vec<crate::unread::Thread>>,
@@ -494,6 +497,7 @@ impl Account {
             receipts: crate::receipts::ReceiptsState::default(),
             chat_events_live: false,
             unread_channels: Default::default(),
+            snoozes: Default::default(),
             unread_threads: HashMap::new(),
             unread_visit: Default::default(),
             open: None,
@@ -1719,6 +1723,7 @@ impl App {
             AccountEvent::PushPresence(follow) => self.push_presence = follow,
             AccountEvent::Restored { drafts, outbox } => self.on_restored(drafts, outbox),
             AccountEvent::UnreadChannels(channels) => self.on_unread_channels(channels),
+            AccountEvent::Snoozes(snoozes) => self.on_snoozes(snoozes),
             AccountEvent::UnreadPosts(lists) => self.on_unread_posts(lists),
             AccountEvent::ConversationHits {
                 conversation,
@@ -1892,6 +1897,20 @@ impl App {
             Action::MarkUnreadCardRead { account, chat } => {
                 self.apply_mark_unread_card_read(account, chat, ctx)
             }
+            Action::ReplyFromCard {
+                account,
+                conversation,
+                root,
+                text,
+            } => self.apply_reply_from_card(account, conversation, root, text, ctx),
+            Action::SnoozeCard {
+                account,
+                chat,
+                until,
+            } => self.apply_snooze_card(account, chat, until),
+            Action::UnsnoozeCard { account, chat } => self.apply_unsnooze_card(account, chat),
+            Action::UndoUnreadRead => self.apply_undo_unread_read(),
+            Action::OpenNextUnread => self.apply_open_next_unread(ctx),
             Action::OpenMarkAllRead(chats) => self.overlay = Some(Overlay::MarkAllRead(chats)),
             Action::MarkAllRead { chats } => self.apply_mark_all_read(chats),
             Action::ToastAction(toast) => self.run_toast_action(toast),

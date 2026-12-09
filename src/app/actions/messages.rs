@@ -50,6 +50,30 @@ impl App {
         {
             toggle_reaction(&mut found.reactions, &emoji, &me, on);
         }
+        // The Unread cards hold their own copies of the messages.
+        for unread in self
+            .unread_messages
+            .get_mut(&conversation)
+            .into_iter()
+            .flatten()
+        {
+            if unread.id == message {
+                toggle_reaction(&mut unread.reactions, &emoji, &me, on);
+            }
+        }
+        for thread in self
+            .unread_threads
+            .get_mut(&conversation)
+            .into_iter()
+            .flatten()
+        {
+            if thread.root.id == message {
+                toggle_reaction(&mut thread.root.reactions, &emoji, &me, on);
+            }
+            for reply in thread.replies.iter_mut().filter(|r| r.id == message) {
+                toggle_reaction(&mut reply.reactions, &emoji, &me, on);
+            }
+        }
         self.send_account(AccountCommand::React {
             conversation,
             message,

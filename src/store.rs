@@ -19,7 +19,7 @@ use crate::model::{
     SharedFile, Team,
 };
 use crate::outbox::{OutboxEntry, StoredDraft};
-use crate::unread::{POST_LIMIT, Posts};
+use crate::unread::{POST_LIMIT, Posts, Snoozes};
 
 const SCHEMA_VERSION: i32 = 1;
 /// The version of the HTML conversion cached messages went through. Raise it
@@ -35,6 +35,9 @@ pub struct Store {
 
 /// The `meta` key of the channels marked unread.
 const UNREAD_CHANNELS: &str = "unread_channels";
+
+/// The `meta` key of the snoozed Unread cards.
+const UNREAD_SNOOZES: &str = "unread_snoozes";
 
 /// The person in a one-on-one chat that names nobody else: its one named
 /// member, if any.
@@ -323,6 +326,19 @@ impl Store {
 
     pub fn save_unread_channels(&self, channels: &Posts) -> rusqlite::Result<()> {
         self.set_meta(UNREAD_CHANNELS, &to_json(channels))
+    }
+
+    /// The snoozed Unread cards (chat or thread id to when it ends and when
+    /// it started), kept in `meta`. A cache without them, or with a list
+    /// that does not parse, has none.
+    pub fn snoozes(&self) -> Snoozes {
+        self.meta(UNREAD_SNOOZES)
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_snoozes(&self, snoozes: &Snoozes) -> rusqlite::Result<()> {
+        self.set_meta(UNREAD_SNOOZES, &to_json(snoozes))
     }
 
     pub fn upsert_chat(&self, chat: &Chat) -> rusqlite::Result<()> {
@@ -1196,6 +1212,23 @@ mod tests {
         assert_eq!(store.unread_channels(), channels);
         store.save_unread_channels(&Posts::new()).unwrap();
         assert!(store.unread_channels().is_empty());
+    }
+
+    #[test]
+    fn snoozes_round_trip_and_a_cache_without_them_loads() {
+        use crate::unread::Snooze;
+        let store = Store::in_memory().unwrap();
+        assert!(store.snoozes().is_empty());
+        let mut snoozes = Snoozes::new();
+        snoozes.insert("19:a".into(), Snooze { until: 9, since: 3 });
+        store.save_snoozes(&snoozes).unwrap();
+        assert_eq!(store.snoozes(), snoozes);
+        assert_eq!(
+            store.meta(UNREAD_SNOOZES).as_deref(),
+            Some(r#"{"19:a":{"until":9,"since":3}}"#)
+        );
+        store.set_meta(UNREAD_SNOOZES, "not json").unwrap();
+        assert!(store.snoozes().is_empty());
     }
 
     /// The first format was a plain list of thread ids.

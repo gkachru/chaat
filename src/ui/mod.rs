@@ -36,6 +36,7 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     keys::handle(app, &ctx);
+    app.schedule_snooze_wake(&ctx);
     if matches!(app.update, crate::updates::Status::Ready(_)) {
         egui::Panel::bottom("update-ready")
             .frame(

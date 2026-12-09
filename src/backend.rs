@@ -232,6 +232,8 @@ pub enum AccountCommand {
     /// Keeps the channels marked unread (thread ids) and the new posts named
     /// for each (ids only) in the local cache.
     SaveUnreadChannels(crate::unread::Posts),
+    /// Keeps the snoozed Unread cards in the local cache.
+    SaveSnoozes(crate::unread::Snoozes),
     /// Forgets an unsent message (by its local id).
     DropOutbox(String),
     /// Sends a kept message again after a restart, once the conversation's
@@ -484,6 +486,9 @@ pub enum AccountEvent {
     /// The channels marked unread before the last exit (thread ids), once
     /// per account start, after the cached channels.
     UnreadChannels(crate::unread::Posts),
+    /// The snoozed Unread cards saved before the last exit, once per account
+    /// start, after the cached channels (only when there are any).
+    Snoozes(crate::unread::Snoozes),
     /// Drafts and unconfirmed messages saved before the last exit, once per
     /// account start, after the cached chats.
     Restored {

@@ -10775,3 +10775,115 @@ fn recordings_sort_dropdown_changes_order() {
 fn total_unread(h: &Harness) -> usize {
     h.app.accounts.iter().map(|a| a.unread_chats()).sum()
 }
+
+/// How often the first card's title (the on-call chat) is painted.
+fn first_card_titles(h: &Harness) -> usize {
+    find_text(h, "On-call").len()
+}
+
+fn snoozed_count(h: &Harness) -> usize {
+    h.app.accounts.iter().map(|a| a.snoozes.len()).sum()
+}
+
+fn clear_unread_overlays(h: &mut Harness) {
+    h.app.rings.clear();
+    for state in h.app.plugins.values_mut() {
+        state.sign_in.clear();
+    }
+    h.frames(2);
+}
+
+fn assert_text_fits(h: &Harness, width: f32, what: &str) {
+    for text in painted_shapes(h).into_iter().filter_map(|s| match s {
+        egui::epaint::Shape::Text(t) if !t.galley.job.text.is_empty() => Some(t),
+        _ => None,
+    }) {
+        assert!(
+            text.visual_bounding_rect().right() <= width + 1.0,
+            "{:?} overflows at {width} {what}",
+            text.galley.job.text
+        );
+    }
+}
+
+#[test]
+fn unread_card_reactions_reply_box_and_snooze_menu_fit_and_work() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("in {theme:?}");
+            let mut h = open_unread(width, &theme);
+            clear_unread_overlays(&mut h);
+            for emoji in &chaat::model::QUICK_REACTIONS[..chaat::model::BAR_REACTIONS] {
+                assert!(!find_text(&h, emoji).is_empty(), "{emoji} {width} {what}");
+            }
+            assert!(!find_text(&h, "Reply").is_empty());
+            assert!(!find_text(&h, "Snooze").is_empty());
+            assert_text_fits(&h, width, &what);
+
+            // Reply opens a one-line box with Send and Cancel.
+            click_text(&mut h, "Reply");
+            let open = h.app.unread_view.reply.clone().expect("a reply box");
+            assert!(!find_text(&h, "Send").is_empty(), "{width} {what}");
+            assert!(!find_text(&h, "Cancel").is_empty(), "{width} {what}");
+            assert_text_fits(&h, width, &what);
+            // Cancel closes it.
+            click_text(&mut h, "Cancel");
+            assert!(h.app.unread_view.reply.is_none());
+            // Typing then Enter pushes the reply for the card's account.
+            click_text(&mut h, "Reply");
+            h.frames(2);
+            captured_frame(&mut h, vec![egui::Event::Text("Sure".into())]);
+            let enter = egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let actions = captured_frame(&mut h, vec![enter]);
+            assert!(
+                actions.iter().any(|a| matches!(
+                    a,
+                    Action::ReplyFromCard { text, account, conversation, .. }
+                        if text == "Sure" && *account == open.account && *conversation == open.conversation
+                )),
+                "{actions:?}"
+            );
+            h.app.unread_view.reply = None;
+            h.frames(2);
+
+            // The Snooze menu offers three times and hides the card.
+            assert!(first_card_titles(&h) > 0);
+            click_text(&mut h, "Snooze");
+            for label in ["Later today", "Tomorrow", "Next week"] {
+                assert!(!find_text(&h, label).is_empty(), "{label} {width} {what}");
+            }
+            assert_text_fits(&h, width, &what);
+            click_text(&mut h, "Tomorrow");
+            assert_eq!(first_card_titles(&h), 0, "{width} {what}");
+            assert_eq!(snoozed_count(&h), 1);
+        }
+    }
+}
+
+#[test]
+fn unread_filter_lists_snoozed_cards_and_unsnoozes_them() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    clear_unread_overlays(&mut h);
+    assert!(first_card_titles(&h) > 0);
+    click_text(&mut h, "Snooze");
+    click_text(&mut h, "Later today");
+    assert_eq!(first_card_titles(&h), 0);
+    click_text(&mut h, "Filter");
+    assert!(!find_text(&h, "Snoozed (1)").is_empty());
+    click_text(&mut h, "Snoozed (1)");
+    assert!(h.app.unread_view.snoozed);
+    h.click(egui::pos2(1000.0, 600.0));
+    h.frames(2);
+    assert!(!find_text(&h, "Unsnooze").is_empty());
+    assert!(!find_text(&h, "Snoozed").is_empty());
+    click_text(&mut h, "Unsnooze");
+    assert!(snoozed_count(&h) == 0);
+    h.frames(2);
+    assert!(!h.app.unread_view.snoozed, "back to the unread cards");
+}

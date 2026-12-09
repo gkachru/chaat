@@ -1151,6 +1151,31 @@ pub enum Action {
         account: usize,
         chat: String,
     },
+    /// Reply from an Unread card: send `text` to `conversation` in the card's
+    /// account (`root` is a channel thread's root post), then mark the card
+    /// read like Mark read.
+    ReplyFromCard {
+        account: usize,
+        conversation: ConversationId,
+        root: Option<String>,
+        text: String,
+    },
+    /// Hide an Unread card until the time (or until something new arrives).
+    SnoozeCard {
+        account: usize,
+        chat: String,
+        until: crate::unread::SnoozeFor,
+    },
+    /// Show a snoozed Unread card again.
+    UnsnoozeCard {
+        account: usize,
+        chat: String,
+    },
+    /// Make the card last marked read in this visit unread again.
+    UndoUnreadRead,
+    /// Open the top unread conversation (default filters, not snoozed or
+    /// muted) without entering the Unread section.
+    OpenNextUnread,
     /// Ask before marking these chats (account index, chat id) read.
     OpenMarkAllRead(Vec<(usize, String)>),
     /// Mark these chats (account index, chat id) read, a few at a time.
@@ -1482,6 +1507,10 @@ pub fn reaction_emoji(reaction: &str) -> String {
 
 /// The reactions offered on hover, in Teams' order.
 pub const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😆", "😮", "😢", "😡"];
+
+/// How many of `QUICK_REACTIONS` the message hover bar and the Unread cards
+/// show: Like, Heart, Laugh and Surprised. Sad and Angry stay in the picker.
+pub const BAR_REACTIONS: usize = 4;
 
 /// What the quick reactions are called, in the same order.
 pub const QUICK_REACTION_NAMES: [&str; 6] = ["Like", "Heart", "Laugh", "Surprised", "Sad", "Angry"];

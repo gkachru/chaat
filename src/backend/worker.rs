@@ -532,6 +532,18 @@ impl Worker {
                     .await;
                 }
             }
+            AccountCommand::SaveSnoozes(snoozes) => {
+                if let Some(store) = &self.store {
+                    let store = Arc::clone(store);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let store = store.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Err(error) = store.save_snoozes(&snoozes) {
+                            log::warn!("could not save snoozed cards: {error}");
+                        }
+                    })
+                    .await;
+                }
+            }
             AccountCommand::SaveOutbox(entry) => {
                 if let Some(store) = &self.store {
                     let store = Arc::clone(store);

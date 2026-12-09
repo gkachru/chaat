@@ -2714,3 +2714,488 @@ fn the_rail_count_adds_unread_channels_to_chats() {
     app.chats = vec![unread_chat("19:a", 100, Some(50))];
     assert_eq!(app.unread_chats() + app.unread_channel_count(), 3);
 }
+
+// -- Acting from an Unread card ------------------------------------------------
+
+/// Two accounts in Unified Chats; each has one unread chat (`19:a` in the
+/// first, `19:z` in the second). Returns the commands of both accounts.
+fn unread_two_accounts() -> (
+    App,
+    tokio::sync::mpsc::UnboundedReceiver<Command>,
+    tokio::sync::mpsc::UnboundedReceiver<Command>,
+) {
+    let (mut app, first) = unread_app_with(&["19:a"]);
+    let (backend, second) = Backend::recording();
+    app.accounts.push(crate::app::Account::new(backend));
+    app.accounts[1].id = Some("u-me2.t2".into());
+    app.accounts[1].chats = vec![unread_chat("19:z", 100, Some(50))];
+    app.accounts[1]
+        .unread_messages
+        .insert(ConversationId::Chat("19:z".into()), vec![message("x", 60)]);
+    app.unified = true;
+    (app, first, second)
+}
+
+fn account_commands(
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+) -> Vec<AccountCommand> {
+    sent(commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Account(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_card_reaction_runs_in_its_account_and_toggles_without_marking_read() {
+    let (mut app, mut first, mut second) = unread_two_accounts();
+    let ctx = egui::Context::default();
+    let chat = ConversationId::Chat("19:z".into());
+    let react = |on| {
+        Action::ForAccount(
+            1,
+            Box::new(Action::React {
+                conversation: chat.clone(),
+                message: "x".into(),
+                emoji: "👍".into(),
+                on,
+            }),
+        )
+    };
+    let _ = sent(&mut first);
+    let _ = sent(&mut second);
+    app.apply(react(true), &ctx);
+    let card = |app: &App| {
+        app.unread_cards()
+            .into_iter()
+            .find(|c| c.account == 1)
+            .unwrap()
+    };
+    let reactions = &card(&app).messages[0].reactions;
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0].users, ["u-me2"]);
+    let commands = account_commands(&mut second);
+    assert!(matches!(
+        commands.as_slice(),
+        [AccountCommand::React { emoji, on: true, .. }] if emoji == "👍"
+    ));
+    assert!(
+        sent(&mut first).is_empty(),
+        "the other account is untouched"
+    );
+    app.apply(react(false), &ctx);
+    assert!(card(&app).messages[0].reactions.is_empty());
+    let commands = account_commands(&mut second);
+    assert!(matches!(
+        commands.as_slice(),
+        [AccountCommand::React { on: false, .. }]
+    ));
+    assert_eq!(
+        app.unread_cards().len(),
+        2,
+        "reacting leaves the chat unread"
+    );
+}
+
+#[test]
+fn replying_from_a_card_sends_in_its_account_and_marks_it_read() {
+    let (mut app, mut first, mut second) = unread_two_accounts();
+    let ctx = egui::Context::default();
+    let _ = sent(&mut first);
+    let _ = sent(&mut second);
+    app.apply(
+        Action::ReplyFromCard {
+            account: 1,
+            conversation: ConversationId::Chat("19:z".into()),
+            root: None,
+            text: "On it".into(),
+        },
+        &ctx,
+    );
+    assert!(sent(&mut first).is_empty());
+    let commands = account_commands(&mut second);
+    let payload = commands
+        .iter()
+        .find_map(|c| match c {
+            AccountCommand::Send(payload) => Some(payload),
+            _ => None,
+        })
+        .expect("a send");
+    assert_eq!(payload.conversation, ConversationId::Chat("19:z".into()));
+    assert_eq!(payload.reply_to, None);
+    assert!(payload.html.contains("On it"));
+    assert!(payload.mentions.is_empty() && payload.files.is_empty() && payload.images.is_empty());
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, AccountCommand::MarkRead(id) if id == "19:z"))
+    );
+    // The card stays listed, dimmed, and the other account's card is untouched.
+    assert!(app.unread_view.read.contains(&(1, "19:z".to_owned())));
+    assert_eq!(app.unread_cards().len(), 2);
+    // An empty reply does nothing.
+    app.apply(
+        Action::ReplyFromCard {
+            account: 0,
+            conversation: ConversationId::Chat("19:a".into()),
+            root: None,
+            text: "  ".into(),
+        },
+        &ctx,
+    );
+    assert!(sent(&mut first).is_empty());
+}
+
+#[test]
+fn a_channel_card_replies_in_the_newest_thread() {
+    let (mut app, mut commands) = unread_channels_app(1);
+    let ctx = egui::Context::default();
+    app.unread_channels
+        .insert(channel_id(0), vec![post("100", "101"), post("200", "200")]);
+    let roots = vec![
+        cached_post(
+            "100",
+            "ada",
+            10,
+            vec![cached_post("101", "bob", 20, vec![])],
+        ),
+        cached_post("200", "dee", 40, vec![]),
+    ];
+    let found = crate::unread::resolve(roots, &app.unread_channels[&channel_id(0)], "u-me");
+    app.handle(
+        AccountEvent::UnreadPosts(vec![(channel_conversation(0), found)]),
+        &ctx,
+    );
+    let root = app.unread_cards()[0].reply_root().unwrap();
+    assert_eq!(root.as_deref(), Some("200"));
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::ReplyFromCard {
+            account: 0,
+            conversation: channel_conversation(0),
+            root,
+            text: "Thanks".into(),
+        },
+        &ctx,
+    );
+    let commands = account_commands(&mut commands);
+    let payload = commands
+        .iter()
+        .find_map(|c| match c {
+            AccountCommand::Send(payload) => Some(payload),
+            _ => None,
+        })
+        .expect("a send");
+    assert_eq!(payload.conversation, channel_conversation(0));
+    assert_eq!(payload.reply_to.as_deref(), Some("200"));
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, AccountCommand::SaveUnreadChannels(s) if s.is_empty())),
+        "the channel is cleared on this device"
+    );
+}
+
+fn press(
+    ctx: &egui::Context,
+    app: &mut App,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    handler: fn(&mut App, &egui::Context),
+) {
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::ModifiersChanged(modifiers));
+    raw.events.push(egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    });
+    ctx.begin_pass(raw);
+    handler(app, ctx);
+    ctx.end_pass().textures_delta.clear();
+    app.apply_actions(ctx);
+}
+
+fn press_key(ctx: &egui::Context, app: &mut App, key: egui::Key) {
+    press(
+        ctx,
+        app,
+        key,
+        egui::Modifiers::NONE,
+        crate::ui::unread::keys,
+    );
+}
+
+/// Three unread chats in the Unread section, newest `19:a`.
+fn keys_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+    let (mut app, commands) = app();
+    app.chats = vec![
+        unread_chat("19:a", 300, Some(50)),
+        unread_chat("19:b", 200, Some(50)),
+        unread_chat("19:c", 100, Some(50)),
+    ];
+    for id in ["19:a", "19:b", "19:c"] {
+        app.unread_messages
+            .insert(ConversationId::Chat(id.into()), vec![message("x", 60)]);
+    }
+    app.section = Section::Unread;
+    (app, commands)
+}
+
+#[test]
+fn unread_keys_select_mark_read_reply_and_undo() {
+    use egui::Key;
+    let (mut app, mut commands) = keys_app();
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    let selected = |app: &App| app.unread_view.selected.clone().map(|(_, c)| c);
+    let chat = |id: &str| Some(ConversationId::Chat(id.into()));
+    press_key(&ctx, &mut app, Key::J);
+    assert_eq!(selected(&app), chat("19:a"));
+    assert_eq!(app.unread_view.scroll_to, app.unread_view.selected);
+    press_key(&ctx, &mut app, Key::J);
+    assert_eq!(selected(&app), chat("19:b"));
+    press_key(&ctx, &mut app, Key::K);
+    assert_eq!(selected(&app), chat("19:a"));
+    press_key(&ctx, &mut app, Key::K);
+    assert_eq!(selected(&app), chat("19:a"), "stops at the first");
+    // Space marks the selected card read and selects the next.
+    press_key(&ctx, &mut app, Key::Space);
+    assert_eq!(selected(&app), chat("19:b"));
+    assert!(app.unread_view.read.contains(&(0, "19:a".to_owned())));
+    let (single, _) = mark_read_commands(&mut commands);
+    assert_eq!(single, ["19:a"]);
+    // U marks the chat unread again.
+    press_key(&ctx, &mut app, Key::U);
+    assert!(app.unread_view.read.is_empty());
+    assert!(
+        app.chats
+            .iter()
+            .find(|c| c.id == "19:a")
+            .unwrap()
+            .marked_unread
+    );
+    assert!(
+        account_commands(&mut commands)
+            .iter()
+            .any(|c| matches!(c, AccountCommand::MarkChatUnread(id) if id == "19:a"))
+    );
+    // R opens the reply box on the selected card.
+    press_key(&ctx, &mut app, Key::R);
+    let reply = app.unread_view.reply.as_ref().expect("a reply box");
+    assert_eq!(reply.conversation, ConversationId::Chat("19:b".into()));
+    assert_eq!(reply.root, None);
+    // O opens it.
+    press_key(&ctx, &mut app, Key::O);
+    assert_eq!(app.open, chat("19:b"));
+}
+
+#[test]
+fn unread_keys_do_nothing_elsewhere_or_while_typing() {
+    use egui::Key;
+    let (mut app, _commands) = keys_app();
+    let ctx = egui::Context::default();
+    app.section = Section::Chats;
+    press_key(&ctx, &mut app, Key::J);
+    assert!(app.unread_view.selected.is_none());
+    app.section = Section::Unread;
+    // A text field with the keyboard keeps the letters.
+    for _ in 0..2 {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut text = String::new();
+            let response = ui.text_edit_singleline(&mut text);
+            response.request_focus();
+        })
+        .textures_delta
+        .clear();
+    }
+    assert!(ctx.text_edit_focused());
+    press_key(&ctx, &mut app, Key::J);
+    assert!(app.unread_view.selected.is_none());
+}
+
+#[test]
+fn alt_shift_down_opens_the_top_unread_card_not_muted_or_snoozed() {
+    use egui::{Key, Modifiers};
+    let (mut app, _commands) = keys_app();
+    let ctx = egui::Context::default();
+    app.section = Section::Chats;
+    app.settings.notify.muted_chats.insert("19:a".into());
+    let open_next = |app: &mut App, ctx: &egui::Context| {
+        press(
+            ctx,
+            app,
+            Key::ArrowDown,
+            Modifiers::ALT | Modifiers::SHIFT,
+            crate::ui::keys::handle,
+        );
+    };
+    open_next(&mut app, &ctx);
+    assert_eq!(app.open, Some(ConversationId::Chat("19:b".into())));
+    assert_eq!(app.section, Section::Chats, "no trip through Unread");
+    // Snoozed cards are skipped too.
+    app.open = None;
+    app.apply(
+        Action::SnoozeCard {
+            account: 0,
+            chat: "19:b".into(),
+            until: crate::unread::SnoozeFor::Tomorrow,
+        },
+        &ctx,
+    );
+    open_next(&mut app, &ctx);
+    assert_eq!(app.open, Some(ConversationId::Chat("19:c".into())));
+}
+
+#[test]
+fn snoozing_hides_a_card_until_its_time_or_a_newer_message() {
+    let (mut app, mut commands) = keys_app();
+    let ctx = egui::Context::default();
+    assert_eq!(app.unread_cards().len(), 3);
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::SnoozeCard {
+            account: 0,
+            chat: "19:b".into(),
+            until: crate::unread::SnoozeFor::LaterToday,
+        },
+        &ctx,
+    );
+    let ids = |app: &App| -> Vec<String> {
+        app.unread_cards()
+            .iter()
+            .map(|c| c.id().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&app), ["19:a", "19:c"]);
+    assert_eq!(app.snoozed_cards().len(), 1);
+    assert_eq!(app.snoozed_cards()[0].0.id(), "19:b");
+    assert_eq!(app.snoozed_unread(), 1);
+    let saved: Vec<_> = account_commands(&mut commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            AccountCommand::SaveSnoozes(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved.len(), 1);
+    let snooze = saved[0]["19:b"];
+    assert!(snooze.until > crate::time::now() + 2 * 3_600_000);
+
+    // A message newer than the snooze brings it back.
+    let later = crate::time::now() + 60_000;
+    app.unread_messages
+        .get_mut(&ConversationId::Chat("19:b".into()))
+        .unwrap()
+        .push(message("fresh", later));
+    assert_eq!(ids(&app), ["19:a", "19:b", "19:c"]);
+    app.unread_messages
+        .get_mut(&ConversationId::Chat("19:b".into()))
+        .unwrap()
+        .pop();
+    assert_eq!(ids(&app), ["19:a", "19:c"]);
+
+    // When the time comes it shows again, if it is still unread.
+    app.snoozes.get_mut("19:b").unwrap().until = crate::time::now() - 1;
+    assert_eq!(ids(&app), ["19:a", "19:b", "19:c"]);
+    assert_eq!(app.snoozed_unread(), 0);
+
+    // Unsnooze is saved too.
+    app.apply(
+        Action::SnoozeCard {
+            account: 0,
+            chat: "19:b".into(),
+            until: crate::unread::SnoozeFor::Tomorrow,
+        },
+        &ctx,
+    );
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::UnsnoozeCard {
+            account: 0,
+            chat: "19:b".into(),
+        },
+        &ctx,
+    );
+    assert_eq!(ids(&app).len(), 3);
+    assert!(
+        account_commands(&mut commands)
+            .iter()
+            .any(|c| matches!(c, AccountCommand::SaveSnoozes(s) if s.is_empty()))
+    );
+}
+
+#[test]
+fn saved_snoozes_load_pruned_under_the_ones_made_since() {
+    use crate::unread::Snooze;
+    let (mut app, mut commands) = keys_app();
+    let ctx = egui::Context::default();
+    let now = crate::time::now();
+    app.snoozes.insert(
+        "19:a".into(),
+        Snooze {
+            until: now + 10_000,
+            since: now,
+        },
+    );
+    let mut loaded = crate::unread::Snoozes::new();
+    loaded.insert(
+        "19:a".into(),
+        Snooze {
+            until: now + 99_000,
+            since: 0,
+        },
+    );
+    loaded.insert(
+        "19:b".into(),
+        Snooze {
+            until: now - 5,
+            since: 0,
+        },
+    );
+    loaded.insert(
+        "19:c".into(),
+        Snooze {
+            until: now + 50_000,
+            since: now,
+        },
+    );
+    let _ = sent(&mut commands);
+    app.handle(AccountEvent::Snoozes(loaded), &ctx);
+    assert_eq!(app.snoozes.keys().collect::<Vec<_>>(), ["19:a", "19:c"]);
+    assert_eq!(
+        app.snoozes["19:a"].until,
+        now + 10_000,
+        "the newer one wins"
+    );
+    assert!(
+        account_commands(&mut commands)
+            .iter()
+            .any(|c| matches!(c, AccountCommand::SaveSnoozes(_)))
+    );
+}
+
+#[test]
+fn undo_gives_a_channel_its_posts_back() {
+    let (mut app, mut commands) = unread_channels_app(1);
+    let ctx = egui::Context::default();
+    app.apply(
+        Action::MarkUnreadCardRead {
+            account: 0,
+            chat: channel_id(0),
+        },
+        &ctx,
+    );
+    assert!(app.unread_channels.is_empty());
+    let _ = sent(&mut commands);
+    app.apply(Action::UndoUnreadRead, &ctx);
+    assert_eq!(app.unread_channels[&channel_id(0)], [post("100", "101")]);
+    assert!(account_commands(&mut commands).iter().any(
+        |c| matches!(c, AccountCommand::SaveUnreadChannels(s) if s.contains_key(&channel_id(0)))
+    ));
+    assert!(app.unread_view.read.is_empty());
+}

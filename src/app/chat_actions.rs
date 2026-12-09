@@ -73,11 +73,25 @@ impl App {
     /// accounts shown, then the cards marked read this visit that no longer
     /// count as unread.
     pub(crate) fn unread_cards(&self) -> Vec<crate::unread::Card> {
-        let shown: Vec<usize> = if self.unified_view() {
+        let now = crate::time::now();
+        let mut cards = self.cards_where(|_| true);
+        cards.retain(|card| self.snooze_of(card, now).is_none());
+        cards
+    }
+
+    /// The accounts the Unread section lists.
+    pub(super) fn unread_accounts(&self) -> Vec<usize> {
+        if self.unified_view() {
             (0..self.accounts.len()).collect()
         } else {
             vec![self.active]
-        };
+        }
+    }
+
+    /// The unread cards (snoozed ones too) of the chats and channels whose id
+    /// `wanted` accepts, then the cards read this visit.
+    pub(super) fn cards_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<crate::unread::Card> {
+        let shown = self.unread_accounts();
         let mut cards = Vec::new();
         for &index in &shown {
             let account = &self.accounts[index];
@@ -85,7 +99,7 @@ impl App {
             for chat in account
                 .chats
                 .iter()
-                .filter(|chat| !chat.hidden && chat.is_unread(me))
+                .filter(|chat| !chat.hidden && chat.is_unread(me) && wanted(&chat.id))
             {
                 let messages = account
                     .unread_messages
@@ -101,13 +115,17 @@ impl App {
                 let muted = self.settings.notify.muted_chats.contains(&chat.id);
                 cards.extend(crate::unread::Card::build(index, chat, messages, me, muted));
             }
-            cards.extend(self.unread_channel_cards(index));
+            cards.extend(
+                self.unread_channel_cards(index)
+                    .into_iter()
+                    .filter(|card| wanted(card.id())),
+            );
         }
         for kept in &self.unread_view.kept {
             let listed = cards
                 .iter()
                 .any(|c| c.account == kept.account && c.conversation == kept.conversation);
-            if !listed && shown.contains(&kept.account) {
+            if !listed && shown.contains(&kept.account) && wanted(kept.id()) {
                 cards.push(kept.clone());
             }
         }
@@ -141,6 +159,11 @@ impl App {
         ctx: &egui::Context,
     ) {
         self.remember_read_cards(&[(account, chat.clone())]);
+        let posts = self
+            .accounts
+            .get(account)
+            .and_then(|a| a.unread_channels.get(&chat).cloned());
+        self.unread_view.note_undo(account, &chat, posts);
         if self.is_unread_channel(account, &chat) {
             // Teams keeps no read state for channels: cleared on this device.
             self.clear_unread_channels(&[(account, chat)]);

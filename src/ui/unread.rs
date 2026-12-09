@@ -11,9 +11,11 @@ use egui::{Align, Layout, Sense, vec2};
 
 use super::widgets;
 use crate::app::App;
-use crate::model::{Action, ChatKind, ConversationId};
+use crate::model::{
+    Action, BAR_REACTIONS, ChatKind, ConversationId, QUICK_REACTION_NAMES, QUICK_REACTIONS, Section,
+};
 use crate::theme::{self, Icon};
-use crate::unread::{self as logic, Card, CardKind, Filter, KindFilter, Since, Sort};
+use crate::unread::{self as logic, Card, CardKind, Filter, KindFilter, Since, SnoozeFor, Sort};
 
 /// The widest the cards' column gets.
 const COLUMN_WIDTH: f32 = 720.0;
@@ -41,6 +43,64 @@ pub struct UnreadView {
     pub selected: Option<(usize, ConversationId)>,
     /// A card the main pane still has to scroll into view.
     pub scroll_to: Option<(usize, ConversationId)>,
+    /// Listing the snoozed cards instead of the unread ones.
+    pub snoozed: bool,
+    /// The reply box open under a card, with what was typed.
+    pub reply: Option<ReplyBox>,
+    /// What each Mark read of this visit cleared, newest last, for undo.
+    pub undo: Vec<ReadUndo>,
+}
+
+/// The one-line reply box under a card.
+#[derive(Clone, Debug)]
+pub struct ReplyBox {
+    pub account: usize,
+    pub conversation: ConversationId,
+    /// A channel thread's root post the reply goes under.
+    pub root: Option<String>,
+    pub text: String,
+    /// The text box still has to take the keyboard focus.
+    pub focus: bool,
+}
+
+/// A card marked read, with what Mark read took from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadUndo {
+    pub account: usize,
+    pub chat: String,
+    /// A channel's new posts that were cleared (ids only).
+    pub posts: Option<Vec<logic::Post>>,
+}
+
+/// How many Mark reads one visit can undo.
+const UNDO_LIMIT: usize = 20;
+
+impl UnreadView {
+    /// Remembers a Mark read so U can undo it.
+    pub fn note_undo(&mut self, account: usize, chat: &str, posts: Option<Vec<logic::Post>>) {
+        self.undo.push(ReadUndo {
+            account,
+            chat: chat.to_owned(),
+            posts,
+        });
+        let extra = self.undo.len().saturating_sub(UNDO_LIMIT);
+        self.undo.drain(..extra);
+    }
+
+    /// A card left the list (snoozed): its reply box closes.
+    pub fn card_left(&mut self, account: usize, chat: &str) {
+        let id = |c: &ConversationId| match c {
+            ConversationId::Chat(id) => id.clone(),
+            ConversationId::Channel { channel, .. } => channel.clone(),
+        };
+        if self
+            .reply
+            .as_ref()
+            .is_some_and(|r| r.account == account && id(&r.conversation) == chat)
+        {
+            self.reply = None;
+        }
+    }
 }
 
 /// Height of a sidebar row.
@@ -60,9 +120,16 @@ fn chat_id(card: &Card) -> &str {
 /// The cards the filter lets through, in order, owned so the view can change
 /// its own state while it draws.
 fn shown(app: &App) -> (Vec<Card>, Vec<Card>) {
-    let all = app.unread_cards();
-    let now = crate::time::now();
     let view = &app.unread_view;
+    let all: Vec<Card> = if view.snoozed {
+        app.snoozed_cards()
+            .into_iter()
+            .map(|(card, _)| card)
+            .collect()
+    } else {
+        app.unread_cards()
+    };
+    let now = crate::time::now();
     let visible = logic::visible(
         &all,
         &view.filter,
@@ -155,6 +222,11 @@ fn active_filters(filter: &Filter) -> usize {
         + usize::from(filter.account.is_some())
 }
 
+/// "Snoozed (3)".
+fn snoozed_label(count: usize) -> String {
+    format!("Snoozed ({count})")
+}
+
 /// One row: the Filter button (a popup of every option) and the Sort menu,
 /// then a removable chip for each filter that is on.
 fn filter_row(
@@ -163,8 +235,9 @@ fn filter_row(
     view: &mut UnreadView,
     unified: bool,
     names: &[String],
+    snoozed: usize,
 ) {
-    let active = active_filters(&view.filter);
+    let active = active_filters(&view.filter) + usize::from(view.snoozed);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let filter =
@@ -221,10 +294,17 @@ fn filter_row(
                         }
                     }
                 }
+                if snoozed > 0 || view.snoozed {
+                    widgets::menu_heading(ui, palette, "Snoozed");
+                    if widgets::choice_item(ui, palette, &snoozed_label(snoozed), view.snoozed) {
+                        view.snoozed = !view.snoozed;
+                    }
+                }
                 if active > 0 {
                     ui.separator();
                     if widgets::menu_item(ui, palette, Icon::Close, "Clear filters") {
                         clear_filters(&mut view.filter);
+                        view.snoozed = false;
                     }
                 }
             });
@@ -263,6 +343,9 @@ fn filter_row(
                 view.filter.account = None;
             }
         }
+        if view.snoozed && widgets::filter_chip(ui, palette, "Snoozed").clicked() {
+            view.snoozed = false;
+        }
     });
 }
 
@@ -276,6 +359,10 @@ fn clear_filters(filter: &mut Filter) {
 /// The sidebar: search, summary, then the filter row.
 pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let snoozed = app.snoozed_cards().len();
+    if snoozed == 0 {
+        app.unread_view.snoozed = false;
+    }
     let all = app.unread_cards();
     let counts = logic::counts(&all);
     let unified = app.unified_view();
@@ -350,7 +437,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             ui.add_space(8.0);
-            filter_row(ui, &palette, view, unified, &names);
+            filter_row(ui, &palette, view, unified, &names, snoozed);
         });
     ui.add_space(8.0);
     let (loud, muted) = shown(app);
@@ -582,7 +669,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let pane = ui.max_rect();
     let header = egui::Rect::from_min_size(pane.min, vec2(pane.width(), theme::HEADER_HEIGHT));
     widgets::window_drag(ui, header, "unread-drag");
-    let total = app.unread_cards().len();
+    if app.unread_view.snoozed && app.snoozed_cards().is_empty() {
+        app.unread_view.snoozed = false;
+    }
+    let snoozed_mode = app.unread_view.snoozed;
+    let total = if snoozed_mode {
+        app.snoozed_cards().len()
+    } else {
+        app.unread_cards().len()
+    };
     if total == 0 {
         widgets::empty_state(
             ui,
@@ -612,7 +707,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new("Unread")
+            egui::RichText::new(if snoozed_mode { "Snoozed" } else { "Unread" })
                 .font(theme::semibold(20.0))
                 .color(palette.text),
         );
@@ -622,7 +717,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .color(palette.dim),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if count > 0 {
+            if count > 0 && !snoozed_mode {
                 let all = widgets::pill(ui, &palette, Icon::CheckCheck, "Mark all read", false)
                     .on_hover_text("Mark the chats and channels listed here as read");
                 if all.clicked() {
@@ -661,6 +756,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut toggle_card = None;
     let mut toggle_muted = false;
     let mut scrolled = false;
+    // The reply box is taken out while the cards draw, and put back after.
+    let mut reply = app.unread_view.reply.take();
     egui::ScrollArea::vertical()
         .id_salt("unread-cards")
         .auto_shrink([false, false])
@@ -684,6 +781,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     now,
                     &mut actions,
                     &mut toggle_card,
+                    &mut reply,
                 );
                 scroll_if_asked(ui, app, card, rect, &mut scrolled);
                 ui.add_space(10.0);
@@ -721,6 +819,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             now,
                             &mut actions,
                             &mut toggle_card,
+                            &mut reply,
                         );
                         scroll_if_asked(ui, app, card, rect, &mut scrolled);
                         ui.add_space(10.0);
@@ -728,6 +827,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
+    // Opening a reply box while this one drew (the R key) wins.
+    if app.unread_view.reply.is_none() {
+        app.unread_view.reply = reply;
+    }
     if scrolled {
         app.unread_view.scroll_to = None;
     }
@@ -756,6 +859,7 @@ fn draw_card(
     now: crate::model::Millis,
     actions: &mut Vec<Action>,
     toggle: &mut Option<String>,
+    reply: &mut Option<ReplyBox>,
 ) -> egui::Rect {
     let palette = app.palette;
     let me = app.accounts.get(card.account).map_or("", |a| a.me());
@@ -823,9 +927,33 @@ fn draw_card(
                     }
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if !read {
+                let snooze = app.accounts.get(card.account).and_then(|a| a.snoozes.get(card.id()));
+                if card.can_react() && snooze.is_none() {
+                    reaction_row(ui, &palette, card, me, actions);
+                    ui.add_space(4.0);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    if let Some(snooze) = snooze.filter(|_| app.unread_view.snoozed) {
+                        let back = widgets::pill(ui, &palette, Icon::Clock, "Unsnooze", false)
+                            .on_hover_text("Show this card in Unread again");
+                        widgets::on_click(
+                            &back,
+                            actions,
+                            Action::UnsnoozeCard {
+                                account: card.account,
+                                chat: chat_id(card).to_owned(),
+                            },
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Back {}",
+                                crate::time::at_label(snooze.until, now)
+                            ))
+                            .font(theme::regular(12.0))
+                            .color(palette.dim),
+                        );
+                    } else if !read {
                         let hint = if card.kind == CardKind::Channel {
                             "Clear this channel on this computer. Teams keeps no read state for channels."
                         } else {
@@ -841,6 +969,20 @@ fn draw_card(
                                 chat: chat_id(card).to_owned(),
                             },
                         );
+                        if let Some(root) = card.reply_root() {
+                            let button = widgets::pill(ui, &palette, Icon::Reply, "Reply", false)
+                                .on_hover_text("Reply here without opening the chat (R)");
+                            if button.clicked() {
+                                *reply = Some(ReplyBox {
+                                    account: card.account,
+                                    conversation: card.conversation.clone(),
+                                    root,
+                                    text: String::new(),
+                                    focus: true,
+                                });
+                            }
+                        }
+                        snooze_button(ui, &palette, card, actions);
                     }
                     let hint = if card.kind == CardKind::Channel {
                         "Open the channel"
@@ -850,12 +992,17 @@ fn draw_card(
                     let open = widgets::pill(ui, &palette, Icon::Chat, "Open", true)
                         .on_hover_text(hint);
                     if open.clicked() {
-                        if card.account != active {
-                            actions.push(Action::SwitchAccount(card.account));
-                        }
-                        actions.push(open_action(card));
+                        actions.extend(open_actions(card, active));
                     }
                 });
+                if let Some(open) = reply.as_mut().filter(|r| {
+                    r.account == card.account && r.conversation == card.conversation
+                }) {
+                    ui.add_space(6.0);
+                    if reply_box(ui, &palette, card, open, actions) {
+                        *reply = None;
+                    }
+                }
             });
     })
     .response
@@ -871,21 +1018,136 @@ fn scroll_if_asked(ui: &egui::Ui, app: &App, card: &Card, rect: egui::Rect, done
     }
 }
 
-/// What Open does: the conversation, and for a channel with a cached new
-/// post, scrolled to the newest thread's post.
-fn open_action(card: &Card) -> Action {
-    let newest = card
-        .threads
-        .iter()
-        .max_by_key(|t| t.newest())
-        .map(|t| t.root.id.clone());
-    match newest {
-        Some(message) if card.kind == CardKind::Channel => Action::OpenMessage {
-            conversation: card.conversation.clone(),
-            message,
-        },
-        _ => Action::OpenConversation(card.conversation.clone()),
+/// What Open does: the account switch when needed, then the conversation.
+fn open_actions(card: &Card, active: usize) -> Vec<Action> {
+    let mut actions = Vec::new();
+    if card.account != active {
+        actions.push(Action::SwitchAccount(card.account));
     }
+    actions.push(card.open_action());
+    actions
+}
+
+/// The first quick reactions on the card's newest message, the same ones and
+/// order as the message hover bar. Reacting does not mark the chat read.
+fn reaction_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    card: &Card,
+    me: &str,
+    actions: &mut Vec<Action>,
+) {
+    let Some(newest) = card.newest_message() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (index, emoji) in QUICK_REACTIONS[..BAR_REACTIONS].iter().copied().enumerate() {
+            let on = newest
+                .reactions
+                .iter()
+                .any(|r| r.emoji == emoji && r.users.iter().any(|u| u == me));
+            let response =
+                widgets::emoji_button(ui, palette, emoji, vec2(32.0, 28.0), 18.0, palette.text, on)
+                    .on_hover_text(QUICK_REACTION_NAMES[index]);
+            if response.clicked() {
+                actions.push(Action::ForAccount(
+                    card.account,
+                    Box::new(Action::React {
+                        conversation: card.conversation.clone(),
+                        message: newest.id.clone(),
+                        emoji: emoji.to_owned(),
+                        on: !on,
+                    }),
+                ));
+            }
+        }
+    });
+}
+
+/// The popup id of a card's Snooze menu (Z opens it).
+fn snooze_menu_id(card: &Card) -> egui::Id {
+    egui::Id::new(("unread-snooze", key(card)))
+}
+
+/// Snooze and its menu of times.
+fn snooze_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    card: &Card,
+    actions: &mut Vec<Action>,
+) {
+    let button = widgets::pill(ui, palette, Icon::Clock, "Snooze", false)
+        .on_hover_text("Hide this card until later (Z)");
+    egui::Popup::menu(&button)
+        .id(snooze_menu_id(card))
+        .show(|ui| {
+            ui.set_min_width(150.0);
+            for option in SnoozeFor::ALL {
+                if widgets::menu_item(ui, palette, Icon::Clock, option.label()) {
+                    actions.push(Action::SnoozeCard {
+                        account: card.account,
+                        chat: chat_id(card).to_owned(),
+                        until: option,
+                    });
+                }
+            }
+        });
+}
+
+/// The reply box: a one-line field (Enter sends, Esc closes) with Send and
+/// Cancel. Whether to close it.
+fn reply_box(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    card: &Card,
+    reply: &mut ReplyBox,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let hint = if card.kind == CardKind::Channel {
+        "Reply in thread"
+    } else {
+        "Reply"
+    };
+    let field = widgets::text_field(&mut reply.text, hint, theme::regular(13.0))
+        .id(egui::Id::new(("unread-reply", key(card))));
+    let response = ui.add(field);
+    if std::mem::take(&mut reply.focus) {
+        response.request_focus();
+    }
+    let ended = response.lost_focus();
+    let enter = ended && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let escape = ended && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut close = escape;
+    let mut send = enter;
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if widgets::pill(ui, palette, Icon::Send, "Send", true)
+            .on_hover_text("Send the reply and mark this card read")
+            .clicked()
+        {
+            send = true;
+        }
+        if widgets::pill(ui, palette, Icon::Close, "Cancel", false).clicked() {
+            close = true;
+        }
+    });
+    if send {
+        if reply.text.trim().is_empty() {
+            // Nothing to send: keep the box and the keyboard.
+            reply.focus = true;
+            return close;
+        }
+        actions.push(Action::ReplyFromCard {
+            account: reply.account,
+            conversation: reply.conversation.clone(),
+            root: reply.root.clone(),
+            text: std::mem::take(&mut reply.text),
+        });
+        return true;
+    }
+    close
 }
 
 /// One channel thread: its post as dimmed context when only the replies are
@@ -1072,6 +1334,110 @@ fn message_row(
             .rect_filled(bar, egui::CornerRadius::same(1), color);
     }
     ui.add_space(8.0);
+}
+
+/// Keys of the Unread section: J and K move the selection, Space marks the
+/// selected card read and moves on, R replies, O opens, Z snoozes, U undoes
+/// the last Mark read. Only while the section shows and no text field has the
+/// keyboard.
+pub fn keys(app: &mut App, ctx: &egui::Context) {
+    if app.section != Section::Unread
+        || !app.shows_workspace()
+        || app.overlay.is_some()
+        || app.settings_page.is_some()
+        || ctx.text_edit_focused()
+    {
+        return;
+    }
+    let pressed = |key: egui::Key| {
+        ctx.input_mut(|i| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, key))
+    };
+    let (j, k, space, r, o, z, u) = (
+        pressed(egui::Key::J),
+        pressed(egui::Key::K),
+        pressed(egui::Key::Space),
+        pressed(egui::Key::R),
+        pressed(egui::Key::O),
+        pressed(egui::Key::Z),
+        pressed(egui::Key::U),
+    );
+    if !(j || k || space || r || o || z || u) {
+        return;
+    }
+    if u {
+        app.actions.push(Action::UndoUnreadRead);
+    }
+    let (loud, muted) = shown(app);
+    let mut order = loud;
+    if app.unread_view.muted_open {
+        order.extend(muted);
+    }
+    let here = app
+        .unread_view
+        .selected
+        .as_ref()
+        .and_then(|(account, conversation)| {
+            order
+                .iter()
+                .position(|c| c.account == *account && c.conversation == *conversation)
+        });
+    let select = |app: &mut App, card: &Card| {
+        let pick = Some((card.account, card.conversation.clone()));
+        app.unread_view.selected = pick.clone();
+        app.unread_view.scroll_to = pick;
+    };
+    if j || k {
+        let next = match (here, j) {
+            (None, _) => Some(0),
+            (Some(at), true) => Some((at + 1).min(order.len().saturating_sub(1))),
+            (Some(at), false) => Some(at.saturating_sub(1)),
+        };
+        if let Some(card) = next.and_then(|at| order.get(at)) {
+            select(app, card);
+        }
+    }
+    let Some(card) = here.and_then(|at| order.get(at)) else {
+        return;
+    };
+    let snoozed = app.unread_view.snoozed;
+    let read = app
+        .unread_view
+        .read
+        .contains(&(card.account, card.id().to_owned()));
+    if o {
+        let active = app.active;
+        app.actions.extend(open_actions(card, active));
+    }
+    if snoozed {
+        return;
+    }
+    if space {
+        if !read {
+            app.actions.push(Action::MarkUnreadCardRead {
+                account: card.account,
+                chat: card.id().to_owned(),
+            });
+        }
+        if let Some(next) = order.get(here.unwrap_or(0) + 1) {
+            select(app, next);
+        }
+    }
+    if r && !read
+        && let Some(root) = card.reply_root()
+    {
+        app.unread_view.reply = Some(ReplyBox {
+            account: card.account,
+            conversation: card.conversation.clone(),
+            root,
+            text: String::new(),
+            focus: true,
+        });
+        app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
+    }
+    if z && !read {
+        egui::Popup::open_id(ctx, snooze_menu_id(card));
+        app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
+    }
 }
 
 #[cfg(test)]

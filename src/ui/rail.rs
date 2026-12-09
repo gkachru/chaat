@@ -46,10 +46,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         Section::Chats => app.unread_chats(),
                         Section::Teams if app.unified_view() => app.total_unread_channels(),
                         Section::Teams => app.unread_channel_count(),
-                        Section::Unread if app.unified_view() => {
-                            app.total_unread() + app.total_unread_channels()
-                        }
-                        Section::Unread => app.unread_chats() + app.unread_channel_count(),
+                        // Snoozed cards are left out until they wake.
+                        Section::Unread if app.unified_view() => (app.total_unread()
+                            + app.total_unread_channels())
+                        .saturating_sub(app.snoozed_unread()),
+                        Section::Unread => (app.unread_chats() + app.unread_channel_count())
+                            .saturating_sub(app.snoozed_unread()),
                         _ => 0,
                     };
                     let response = item(ui, app, section, badge);

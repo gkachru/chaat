@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Chat, ChatKind, ConversationId, Message, Millis};
+use crate::model::{Action, Chat, ChatKind, ConversationId, Message, Millis};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -272,6 +272,119 @@ impl Card {
             messages,
             threads: Vec::new(),
         })
+    }
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// A card hidden until `until`, unless something newer than `since` arrives.
+/// Kept per account in the cache; times in milliseconds since the epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snooze {
+    pub until: Millis,
+    pub since: Millis,
+}
+
+impl Snooze {
+    /// Whether the card whose newest unread message arrived at `newest` stays
+    /// hidden at `now`: the time has not come and nothing new arrived.
+    pub fn active(&self, newest: Millis, now: Millis) -> bool {
+        now < self.until && newest <= self.since
+    }
+}
+
+/// Snoozed chats and channels by id (a chat's id or a channel's thread id).
+pub type Snoozes = BTreeMap<String, Snooze>;
+
+/// Drops the snoozes whose time has passed. Whether any was dropped.
+pub fn prune_snoozes(snoozes: &mut Snoozes, now: Millis) -> bool {
+    let before = snoozes.len();
+    snoozes.retain(|_, s| s.until > now);
+    snoozes.len() != before
+}
+
+/// How long a card is snoozed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnoozeFor {
+    /// Three hours.
+    LaterToday,
+    /// 09:00 local time the next day.
+    Tomorrow,
+    /// 09:00 local time next Monday (a Monday snoozes to the following one).
+    NextWeek,
+}
+
+impl SnoozeFor {
+    pub const ALL: [SnoozeFor; 3] = [Self::LaterToday, Self::Tomorrow, Self::NextWeek];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LaterToday => "Later today",
+            Self::Tomorrow => "Tomorrow",
+            Self::NextWeek => "Next week",
+        }
+    }
+
+    /// When the snooze ends. `tz_offset_ms` is the local offset at `now`
+    /// (the offset is not re-read for the target day, so a daylight saving
+    /// change in between shifts it by an hour).
+    pub fn until(self, now: Millis, tz_offset_ms: i64) -> Millis {
+        let local_day = (now + tz_offset_ms).div_euclid(DAY_MS);
+        let morning = |days: i64| (local_day + days) * DAY_MS + 9 * HOUR_MS - tz_offset_ms;
+        match self {
+            Self::LaterToday => now + 3 * HOUR_MS,
+            Self::Tomorrow => morning(1),
+            Self::NextWeek => {
+                // Day 0 (1970-01-01) was a Thursday: Monday is 0 here.
+                let weekday = (local_day + 3).rem_euclid(7);
+                morning(7 - weekday)
+            }
+        }
+    }
+}
+
+impl Card {
+    /// The message quick reactions act on: the card's newest.
+    pub fn newest_message(&self) -> Option<&Message> {
+        self.messages.iter().max_by_key(|m| m.created)
+    }
+
+    /// Whether the newest message can take a reaction. Graph reacts to a
+    /// channel's posts, not to replies in a thread.
+    pub fn can_react(&self) -> bool {
+        self.newest_message().is_some_and(|m| {
+            self.kind != CardKind::Channel || self.threads.iter().any(|t| t.root.id == m.id)
+        })
+    }
+
+    /// Where a reply from the card goes: `Some(None)` for a chat, the newest
+    /// thread's root post for a channel, `None` for a channel whose posts
+    /// are not cached (there is no thread to reply in).
+    pub fn reply_root(&self) -> Option<Option<String>> {
+        if self.kind != CardKind::Channel {
+            return Some(None);
+        }
+        self.threads
+            .iter()
+            .max_by_key(|t| t.newest())
+            .map(|t| Some(t.root.id.clone()))
+    }
+
+    /// What Open does: the conversation, and for a channel with a cached new
+    /// post, scrolled to the newest thread's post.
+    pub fn open_action(&self) -> Action {
+        let newest = self
+            .threads
+            .iter()
+            .max_by_key(|t| t.newest())
+            .map(|t| t.root.id.clone());
+        match newest {
+            Some(message) if self.kind == CardKind::Channel => Action::OpenMessage {
+                conversation: self.conversation.clone(),
+                message,
+            },
+            _ => Action::OpenConversation(self.conversation.clone()),
+        }
     }
 }
 
@@ -711,5 +824,99 @@ mod tests {
             ..chat
         };
         assert!(Card::build(0, &marked, Vec::new(), "me", false).is_some());
+    }
+
+    const WED_10_UTC: Millis = 1_796_810_400_000;
+
+    #[test]
+    fn snooze_ends_at_the_local_morning() {
+        let at = |when: SnoozeFor, now, offset| when.until(now, offset);
+        assert_eq!(
+            at(SnoozeFor::LaterToday, WED_10_UTC, 0),
+            WED_10_UTC + 3 * HOUR_MS
+        );
+        assert_eq!(at(SnoozeFor::Tomorrow, WED_10_UTC, 0), 1_796_893_200_000);
+        // Monday 14 December 09:00.
+        assert_eq!(at(SnoozeFor::NextWeek, WED_10_UTC, 0), 1_797_238_800_000);
+        // Thursday 01:30 in +05:30: tomorrow is Friday, next Monday the 14th.
+        let late = 1_796_846_400_000;
+        let offset = 19_800_000;
+        assert_eq!(at(SnoozeFor::Tomorrow, late, offset), 1_796_959_800_000);
+        assert_eq!(at(SnoozeFor::NextWeek, late, offset), 1_797_219_000_000);
+        // A Monday goes to the next Monday, a Sunday to the day after.
+        assert_eq!(
+            at(SnoozeFor::NextWeek, 1_797_249_600_000, 0),
+            1_797_843_600_000
+        );
+        assert_eq!(
+            at(SnoozeFor::NextWeek, 1_797_163_200_000, 0),
+            1_797_238_800_000
+        );
+    }
+
+    #[test]
+    fn a_snooze_holds_until_its_time_or_something_newer() {
+        let snooze = Snooze {
+            until: 100,
+            since: 50,
+        };
+        assert!(snooze.active(50, 99));
+        assert!(!snooze.active(50, 100), "the time came");
+        assert!(!snooze.active(51, 60), "something newer arrived");
+        let mut all = Snoozes::new();
+        all.insert("a".into(), snooze);
+        all.insert(
+            "b".into(),
+            Snooze {
+                until: 200,
+                since: 0,
+            },
+        );
+        assert!(prune_snoozes(&mut all, 150));
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["b"]);
+        assert!(!prune_snoozes(&mut all, 150));
+    }
+
+    #[test]
+    fn a_channel_card_replies_in_its_newest_thread_and_reacts_to_posts_only() {
+        let post = |id: &str, created: Millis| Message {
+            id: id.into(),
+            created,
+            ..Default::default()
+        };
+        let thread = |root: &str, created: Millis, reply: Option<(&str, Millis)>| Thread {
+            root: post(root, created),
+            root_new: reply.is_none(),
+            replies: reply.map(|(id, at)| post(id, at)).into_iter().collect(),
+        };
+        let conversation = ConversationId::Channel {
+            team: "t".into(),
+            channel: "c".into(),
+        };
+        let card = Card::channel(
+            0,
+            conversation.clone(),
+            "x".into(),
+            vec![thread("r1", 10, Some(("r1a", 90))), thread("r2", 50, None)],
+            0,
+            "u-me",
+        );
+        assert_eq!(card.reply_root(), Some(Some("r1".to_owned())));
+        assert!(!card.can_react(), "the newest is a reply");
+        let card = Card::channel(0, conversation.clone(), "x".into(), Vec::new(), 5, "u-me");
+        assert_eq!(card.reply_root(), None);
+        let chat = Card::build(
+            0,
+            &Chat {
+                id: "19:a".into(),
+                ..Default::default()
+            },
+            vec![post("m", 5)],
+            "u-me",
+            false,
+        )
+        .unwrap();
+        assert_eq!(chat.reply_root(), Some(None));
+        assert!(chat.can_react());
     }
 }

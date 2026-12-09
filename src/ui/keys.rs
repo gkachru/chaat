@@ -17,8 +17,20 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
                 "Unread, Chat, Teams, Calendar, Calls, Recordings, Files",
             ),
             ("Alt ↑ / Alt ↓", "Previous or next conversation"),
+            ("Alt ⇧ ↓", "Open the next unread conversation"),
             ("⌘N", "New chat"),
             ("⌘⇧A", "Next account"),
+        ],
+    ),
+    (
+        "Unread",
+        &[
+            ("J / K", "Select the next or previous card"),
+            ("Space", "Mark the selected card read and select the next"),
+            ("R", "Reply from the selected card"),
+            ("O", "Open the selected card"),
+            ("Z", "Snooze the selected card"),
+            ("U", "Undo the last Mark read"),
         ],
     ),
     (
@@ -133,6 +145,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 actions.push(Action::Navigate(section));
             }
         }
+        // Before Alt Down: egui matches a pressed Shift against a shortcut
+        // that does not mention it.
+        if app.shows_workspace()
+            && input.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::ArrowDown)
+        {
+            actions.push(Action::OpenNextUnread);
+        }
         if input.consume_key(Modifiers::ALT, Key::ArrowDown) {
             actions.push(Action::Step(1));
         }
@@ -185,6 +204,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.extend(settings_escape(app));
         }
     });
+    super::unread::keys(app, ctx);
     if find_requested {
         ctx.data_mut(|d| d.insert_temp(super::find::focus_flag(), true));
     }

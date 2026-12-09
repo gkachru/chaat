@@ -3,6 +3,7 @@
 use super::history::{missed_call_back, system_line};
 use super::pins::PIN_ICON;
 use super::*;
+use crate::model::BAR_REACTIONS;
 
 /// One chat message as a bubble: on the right for the person's own
 /// messages, on the left under the author's name and picture for everyone
@@ -849,7 +850,7 @@ pub(super) fn reactions(
                             .reactions
                             .iter()
                             .any(|r| r.emoji == emoji && r.users.iter().any(|u| u == me));
-                        let response = emoji_button(
+                        let response = widgets::emoji_button(
                             ui,
                             palette,
                             emoji,
@@ -878,10 +879,6 @@ pub(super) struct Placement {
     pub(super) row: egui::Rect,
     pub(super) bubble: Option<egui::Rect>,
 }
-
-/// How many of `QUICK_REACTIONS` the hover bar shows: Like, Heart, Laugh
-/// and Surprised. Sad and Angry stay in the Add a reaction popup.
-const BAR_REACTIONS: usize = 4;
 
 /// The actions shown over the hovered message: quick reactions, reply,
 /// Edit on your own messages, and a menu with the rest. Returns the
@@ -969,9 +966,16 @@ pub(super) fn hover_toolbar(
                         } else {
                             palette.text.gamma_multiply(0.35)
                         };
-                        let response =
-                            emoji_button(ui, palette, emoji, vec2(32.0, 30.0), 18.0, color, on)
-                                .on_hover_text(QUICK_REACTION_NAMES[index]);
+                        let response = widgets::emoji_button(
+                            ui,
+                            palette,
+                            emoji,
+                            vec2(32.0, 30.0),
+                            18.0,
+                            color,
+                            on,
+                        )
+                        .on_hover_text(QUICK_REACTION_NAMES[index]);
                         if response.clicked() {
                             actions.push(Action::React {
                                 conversation: conversation.clone(),
@@ -1110,47 +1114,6 @@ pub(super) fn hover_toolbar(
             });
     });
     rect
-}
-
-/// A quick-reaction emoji: highlighted when the person has reacted with it,
-/// and lit up under the pointer.
-fn emoji_button(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    emoji: &str,
-    size: egui::Vec2,
-    font_size: f32,
-    color: egui::Color32,
-    on: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let hovered = response.hovered() || response.has_focus();
-        let fill = match (on, hovered) {
-            (true, _) => Some(palette.highlight),
-            (false, true) => Some(palette.surface_hover),
-            (false, false) => None,
-        };
-        if let Some(fill) = fill {
-            ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        }
-        if on && hovered {
-            ui.painter().rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0, palette.outline),
-                egui::StrokeKind::Inside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            emoji,
-            egui::FontId::proportional(font_size),
-            color,
-        );
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]
