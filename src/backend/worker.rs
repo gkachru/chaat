@@ -651,6 +651,7 @@ impl Worker {
             AccountCommand::Recordings => self.recordings(),
             AccountCommand::Files => self.files(),
             AccountCommand::Unread(chats) => self.unread(chats),
+            AccountCommand::UnreadPosts(channels) => self.unread_posts(channels),
         }
     }
 

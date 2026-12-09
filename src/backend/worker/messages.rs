@@ -101,14 +101,27 @@ impl Worker {
         };
         let (team, channel) = (team.clone(), channel.clone());
         let graph = Arc::clone(&account.graph);
+        let store = Arc::clone(&account.store);
         let out = self.out.clone();
         tokio::spawn(async move {
             match graph.channel_replies(&team, &channel, &root).await {
-                Ok(replies) => out.send(AccountEvent::Replies {
-                    conversation,
-                    root,
-                    replies,
-                }),
+                Ok(replies) => {
+                    // Kept with the cached post, so the Unread section can
+                    // show a reply that arrived after the post was cached.
+                    let (key, id, kept) = (conversation.clone(), root.clone(), replies.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let mut store = store.lock().unwrap_or_else(|p| p.into_inner());
+                        if store.save_replies(&key, &id, &kept).is_err() {
+                            log::warn!("could not cache a thread's replies");
+                        }
+                    })
+                    .await;
+                    out.send(AccountEvent::Replies {
+                        conversation,
+                        root,
+                        replies,
+                    })
+                }
                 Err(error) => out.error("Loading replies", &error),
             }
         });

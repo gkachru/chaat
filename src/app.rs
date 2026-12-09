@@ -31,7 +31,8 @@ use crate::settings::Settings;
 use crate::sync::{Resource, Trigger};
 use crate::theme::Palette;
 
-/// How many stale unread chats opening the Unread section may fetch.
+/// How many stale unread chats and channels opening the Unread section may
+/// fetch in one visit, together.
 pub const UNREAD_FETCH_LIMIT: usize = 20;
 
 mod actions;
@@ -54,6 +55,7 @@ mod setup_export;
 mod status;
 mod typing;
 mod unified;
+mod unread_channels;
 pub use calls::Docked;
 pub use history::HistoryLayout;
 pub use pins::message_link;
@@ -399,7 +401,12 @@ pub struct Account {
     /// Channels (thread ids) with a post or reply by someone else since the
     /// person last opened them, from a live updates plugin. Local only:
     /// Graph keeps no read state for channels.
-    pub unread_channels: std::collections::BTreeSet<String>,
+    pub unread_channels: crate::unread::Posts,
+    /// What the cache holds of each unread channel's new posts, grouped by
+    /// thread (a local query, see `AccountCommand::UnreadPosts`).
+    pub unread_threads: HashMap<ConversationId, Vec<crate::unread::Thread>>,
+    /// What this visit to the Unread section has fetched (shared cap).
+    pub unread_visit: std::cell::RefCell<crate::unread::Visit>,
 
     pub open: Option<ConversationId>,
     /// People being added to group chats, shown as "Adding…": (chat id, user id).
@@ -487,6 +494,8 @@ impl Account {
             receipts: crate::receipts::ReceiptsState::default(),
             chat_events_live: false,
             unread_channels: Default::default(),
+            unread_threads: HashMap::new(),
+            unread_visit: Default::default(),
             open: None,
             adding: BTreeSet::new(),
             leaving: HashMap::new(),
@@ -603,7 +612,7 @@ impl Account {
         self.channels
             .values()
             .flatten()
-            .filter(|channel| self.unread_channels.contains(&channel.id))
+            .filter(|channel| self.unread_channels.contains_key(&channel.id))
             .count()
     }
 
@@ -612,7 +621,7 @@ impl Account {
         self.channels.get(team).map_or(0, |channels| {
             channels
                 .iter()
-                .filter(|channel| self.unread_channels.contains(&channel.id))
+                .filter(|channel| self.unread_channels.contains_key(&channel.id))
                 .count()
         })
     }
@@ -1257,6 +1266,38 @@ impl App {
         if !chats.is_empty() {
             self.send_account(AccountCommand::Unread(chats));
         }
+        let channels: Vec<_> = self
+            .unread_channels
+            .iter()
+            .filter_map(|(channel, posts)| {
+                Some((self.channel_conversation(channel)?, posts.clone()))
+            })
+            .collect();
+        if !channels.is_empty() {
+            self.send_account(AccountCommand::UnreadPosts(channels));
+        }
+    }
+
+    /// The conversation of a channel this account lists, by its thread id.
+    pub(crate) fn channel_conversation(&self, channel: &str) -> Option<ConversationId> {
+        self.channel_conversation_of(channel)
+    }
+
+    /// Re-queries one unread channel's posts after something about it
+    /// changed, when the Unread section is open.
+    pub(crate) fn refresh_unread_channel(&self, channel: &str) {
+        if self.section != Section::Unread {
+            return;
+        }
+        let Some(posts) = self.unread_channels.get(channel) else {
+            return;
+        };
+        if let Some(conversation) = self.channel_conversation(channel) {
+            self.send_account(AccountCommand::UnreadPosts(vec![(
+                conversation,
+                posts.clone(),
+            )]));
+        }
     }
 
     /// Re-queries one chat's unread messages after its messages changed, when
@@ -1265,8 +1306,12 @@ impl App {
         if self.section != Section::Unread {
             return;
         }
-        let ConversationId::Chat(id) = conversation else {
-            return;
+        let id = match conversation {
+            ConversationId::Chat(id) => id,
+            ConversationId::Channel { channel, .. } => {
+                self.refresh_unread_channel(channel);
+                return;
+            }
         };
         let Some(chat) = self.chat(id) else { return };
         if chat.hidden
@@ -1308,7 +1353,12 @@ impl App {
             })
             .collect();
         stale.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-        for (id, _) in stale.into_iter().take(UNREAD_FETCH_LIMIT) {
+        let mut visit = self.unread_visit.borrow_mut();
+        let room = visit.left(UNREAD_FETCH_LIMIT);
+        let chosen: Vec<&str> = stale.into_iter().take(room).map(|(id, _)| id).collect();
+        visit.spend(chosen.len());
+        drop(visit);
+        for id in chosen {
             self.fetch(
                 Resource::Messages(ConversationId::Chat(id.to_owned())),
                 trigger,
@@ -1326,6 +1376,7 @@ impl App {
             Section::Recordings => self.send_account(AccountCommand::Recordings),
             Section::Files => self.send_account(AccountCommand::Files),
             Section::Unread => {
+                self.unread_visit.borrow_mut().reset();
                 self.fetch_stale_unread(trigger);
                 self.refresh_unread();
             }
@@ -1598,7 +1649,11 @@ impl App {
                 conversation,
                 root,
                 replies,
-            } => self.handle_replies(conversation, root, replies),
+            } => {
+                let changed = conversation.clone();
+                self.handle_replies(conversation, root, replies);
+                self.refresh_unread_chat(&changed);
+            }
             AccountEvent::Sent {
                 conversation,
                 local_id,
@@ -1663,7 +1718,8 @@ impl App {
             }
             AccountEvent::PushPresence(follow) => self.push_presence = follow,
             AccountEvent::Restored { drafts, outbox } => self.on_restored(drafts, outbox),
-            AccountEvent::UnreadChannels(channels) => self.unread_channels.extend(channels),
+            AccountEvent::UnreadChannels(channels) => self.on_unread_channels(channels),
+            AccountEvent::UnreadPosts(lists) => self.on_unread_posts(lists),
             AccountEvent::ConversationHits {
                 conversation,
                 query,

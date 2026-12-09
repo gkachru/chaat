@@ -65,7 +65,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     channel: channel.id.clone(),
                                 };
                                 let selected = j == active && app.open.as_ref() == Some(&id);
-                                let unread = account.unread_channels.contains(&channel.id);
+                                let unread = account.unread_channels.contains_key(&channel.id);
                                 let response = channel_row(
                                     ui,
                                     app,

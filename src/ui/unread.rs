@@ -11,9 +11,9 @@ use egui::{Align, Layout, Sense, vec2};
 
 use super::widgets;
 use crate::app::App;
-use crate::model::{Action, ChatKind, ConversationId};
+use crate::model::{Action, ChatKind};
 use crate::theme::{self, Icon};
-use crate::unread::{self as logic, Card, Filter, KindFilter, Since, Sort};
+use crate::unread::{self as logic, Card, CardKind, Filter, KindFilter, Since, Sort};
 
 /// The widest the cards' column gets.
 const COLUMN_WIDTH: f32 = 720.0;
@@ -42,11 +42,9 @@ fn key(card: &Card) -> String {
     format!("{}/{}", card.account, chat_id(card))
 }
 
+/// The chat's or channel's id, which the card's actions carry.
 fn chat_id(card: &Card) -> &str {
-    match &card.conversation {
-        ConversationId::Chat(id) => id,
-        ConversationId::Channel { channel, .. } => channel,
-    }
+    card.id()
 }
 
 /// The cards the filter lets through, in order, owned so the view can change
@@ -69,11 +67,12 @@ fn shown(app: &App) -> (Vec<Card>, Vec<Card>) {
     )
 }
 
-fn kind_icon(kind: ChatKind) -> Icon {
+fn kind_icon(kind: CardKind) -> Icon {
     match kind {
-        ChatKind::OneOnOne => Icon::User,
-        ChatKind::Group => Icon::Teams,
-        ChatKind::Meeting => Icon::Video,
+        CardKind::Chat(ChatKind::OneOnOne) => Icon::User,
+        CardKind::Chat(ChatKind::Group) => Icon::Teams,
+        CardKind::Chat(ChatKind::Meeting) => Icon::Video,
+        CardKind::Channel => Icon::Hash,
     }
 }
 
@@ -90,6 +89,31 @@ fn sort_label(sort: Sort) -> &'static str {
         Sort::Priority => "Priority",
         Sort::Newest => "Newest first",
         Sort::Oldest => "Oldest first",
+    }
+}
+
+/// "3 chats", or "2 chats · 1 channel" when channels are listed.
+fn count_label<'a>(cards: impl Iterator<Item = &'a Card>) -> String {
+    let counts = logic::counts(&cards.cloned().collect::<Vec<_>>());
+    let chats = if counts.chats == 1 {
+        "1 chat".to_owned()
+    } else {
+        format!("{} chats", counts.chats)
+    };
+    match counts.channels {
+        0 => chats,
+        n => {
+            let channels = if n == 1 {
+                "1 channel".to_owned()
+            } else {
+                format!("{n} channels")
+            };
+            if counts.chats == 0 {
+                channels
+            } else {
+                format!("{chats} · {channels}")
+            }
+        }
     }
 }
 
@@ -110,6 +134,7 @@ fn kind_label(kind: KindFilter) -> &'static str {
         KindFilter::OneOnOne => "1:1",
         KindFilter::Group => "Group",
         KindFilter::Meeting => "Meeting",
+        KindFilter::Channels => "Channels",
     }
 }
 
@@ -147,6 +172,7 @@ fn filter_row(
                     KindFilter::OneOnOne,
                     KindFilter::Group,
                     KindFilter::Meeting,
+                    KindFilter::Channels,
                 ] {
                     if widgets::choice_item(ui, palette, kind_label(kind), view.filter.kind == kind)
                     {
@@ -289,10 +315,28 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     format!("{} chats", counts.chats)
                 };
                 if widgets::link_button(ui, &palette, &chats, theme::regular(13.0))
-                    .on_hover_text("Show every unread chat")
+                    .on_hover_text("Show every unread chat and channel")
                     .clicked()
                 {
                     view.filter.kind = KindFilter::All;
+                }
+                if counts.channels > 0 {
+                    ui.label(
+                        egui::RichText::new("·")
+                            .font(theme::regular(13.0))
+                            .color(palette.dim),
+                    );
+                    let channels = if counts.channels == 1 {
+                        "1 channel".to_owned()
+                    } else {
+                        format!("{} channels", counts.channels)
+                    };
+                    if widgets::link_button(ui, &palette, &channels, theme::regular(13.0))
+                        .on_hover_text("Show channels with new posts")
+                        .clicked()
+                    {
+                        view.filter.kind = KindFilter::Channels;
+                    }
                 }
             });
             ui.add_space(8.0);
@@ -304,7 +348,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
-                        "Chaat shows the unread messages it has loaded. Opening this section loads the newest ones for chats that changed.",
+                        "Chaat shows the unread messages it has loaded. Opening this section loads the newest ones for chats that changed. A channel shows its new posts when a live updates plugin reported them.",
                     )
                     .font(theme::regular(12.0))
                     .color(palette.dim),
@@ -327,7 +371,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             &palette,
             Icon::Inbox,
             "You're all caught up",
-            "Chats with messages you haven't read appear here.",
+            "Chats and channels with new messages appear here.",
         );
         return;
     }
@@ -354,18 +398,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .color(palette.text),
         );
         ui.label(
-            egui::RichText::new(if count == 1 {
-                "1 chat".to_owned()
-            } else {
-                format!("{count} chats")
-            })
-            .font(theme::regular(13.0))
-            .color(palette.dim),
+            egui::RichText::new(count_label(loud.iter().chain(muted.iter())))
+                .font(theme::regular(13.0))
+                .color(palette.dim),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if count > 0 {
                 let all = widgets::pill(ui, &palette, Icon::CheckCheck, "Mark all read", false)
-                    .on_hover_text("Mark the chats listed here as read");
+                    .on_hover_text("Mark the chats and channels listed here as read");
                 if all.clicked() {
                     let chats = loud
                         .iter()
@@ -510,8 +550,13 @@ fn draw_card(
                 let hidden = card.messages.len().saturating_sub(SHOWN);
                 let first = if expanded { 0 } else { hidden };
                 if card.messages.is_empty() {
+                    let text = if card.kind == CardKind::Channel {
+                        "New posts"
+                    } else {
+                        "Marked as unread"
+                    };
                     ui.label(
-                        egui::RichText::new("Marked as unread")
+                        egui::RichText::new(text)
                             .font(theme::regular(13.0))
                             .color(palette.dim),
                     );
@@ -535,15 +580,28 @@ fn draw_card(
                     }
                     ui.add_space(6.0);
                 }
-                for message in &card.messages[first..] {
-                    message_row(ui, &palette, message, me, now);
+                if card.kind == CardKind::Channel {
+                    let shown: HashSet<&str> =
+                        card.messages[first..].iter().map(|m| m.id.as_str()).collect();
+                    for thread in &card.threads {
+                        thread_rows(ui, &palette, thread, &shown, me, now);
+                    }
+                } else {
+                    for message in &card.messages[first..] {
+                        message_row(ui, &palette, message, me, now);
+                    }
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if !read {
+                        let hint = if card.kind == CardKind::Channel {
+                            "Clear this channel on this computer. Teams keeps no read state for channels."
+                        } else {
+                            "Mark this chat as read"
+                        };
                         let mark = widgets::pill(ui, &palette, Icon::Check, "Mark read", false)
-                            .on_hover_text("Mark this chat as read");
+                            .on_hover_text(hint);
                         widgets::on_click(
                             &mark,
                             actions,
@@ -553,17 +611,86 @@ fn draw_card(
                             },
                         );
                     }
+                    let hint = if card.kind == CardKind::Channel {
+                        "Open the channel"
+                    } else {
+                        "Open the chat"
+                    };
                     let open = widgets::pill(ui, &palette, Icon::Chat, "Open", true)
-                        .on_hover_text("Open the chat");
+                        .on_hover_text(hint);
                     if open.clicked() {
                         if card.account != active {
                             actions.push(Action::SwitchAccount(card.account));
                         }
-                        actions.push(Action::OpenConversation(card.conversation.clone()));
+                        actions.push(open_action(card));
                     }
                 });
             });
     });
+}
+
+/// What Open does: the conversation, and for a channel with a cached new
+/// post, scrolled to the newest thread's post.
+fn open_action(card: &Card) -> Action {
+    let newest = card
+        .threads
+        .iter()
+        .max_by_key(|t| t.newest())
+        .map(|t| t.root.id.clone());
+    match newest {
+        Some(message) if card.kind == CardKind::Channel => Action::OpenMessage {
+            conversation: card.conversation.clone(),
+            message,
+        },
+        _ => Action::OpenConversation(card.conversation.clone()),
+    }
+}
+
+/// One channel thread: its post as dimmed context when only the replies are
+/// new, then the new messages that are shown.
+fn thread_rows(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    thread: &logic::Thread,
+    shown: &HashSet<&str>,
+    me: &str,
+    now: crate::model::Millis,
+) {
+    let new: Vec<&crate::model::Message> = thread
+        .new_messages()
+        .filter(|m| shown.contains(m.id.as_str()))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    if !thread.root_new {
+        let text = tidy(&thread.root.body.to_plain());
+        let text = if text.is_empty() {
+            "Attachment or card".to_owned()
+        } else {
+            text
+        };
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{}: {text}", thread.root.author))
+                    .font(theme::regular(12.0))
+                    .color(palette.dim),
+            )
+            .truncate(),
+        );
+        ui.add_space(4.0);
+    }
+    for message in new {
+        if message.id == thread.root.id {
+            message_row(ui, palette, message, me, now);
+        } else {
+            // Replies sit under their post.
+            ui.horizontal_top(|ui| {
+                ui.add_space(10.0);
+                ui.vertical(|ui| message_row(ui, palette, message, me, now));
+            });
+        }
+    }
 }
 
 /// Type icon, title, account mark, how many are new and when.
@@ -587,9 +714,15 @@ fn card_header(
     } else {
         format!("{} new · ", card.messages.len())
     };
+    // A channel Chaat only knows is unread has no time to show.
+    let when = if card.newest > 0 {
+        crate::time::short_label(card.newest, now)
+    } else {
+        String::new()
+    };
     let right = widgets::elided(
         ui,
-        &format!("{count}{}", crate::time::short_label(card.newest, now)),
+        format!("{count}{when}").trim_end_matches(" · "),
         theme::regular(12.0),
         palette.dim,
         row.width() / 2.0,

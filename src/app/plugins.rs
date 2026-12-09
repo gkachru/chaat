@@ -817,10 +817,17 @@ impl App {
             PluginEvent::ChatEvent {
                 account,
                 conversation,
+                root,
+                message,
                 new,
                 mine,
-                ..
-            } => self.on_plugin_chat_event(&id, &account, &conversation, new && !mine),
+            } => self.on_plugin_chat_event(
+                &id,
+                &account,
+                &conversation,
+                new && !mine,
+                (root.as_deref(), message.as_deref()),
+            ),
             PluginEvent::ChatEventsResync { account } => {
                 self.on_plugin_chat_events_resync(&id, &account)
             }

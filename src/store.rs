@@ -19,6 +19,7 @@ use crate::model::{
     SharedFile, Team,
 };
 use crate::outbox::{OutboxEntry, StoredDraft};
+use crate::unread::{POST_LIMIT, Posts};
 
 const SCHEMA_VERSION: i32 = 1;
 /// The version of the HTML conversion cached messages went through. Raise it
@@ -299,15 +300,29 @@ impl Store {
             .map(|json| json.and_then(|json| from_json(&json)))
     }
 
-    /// The channels marked unread (thread ids), kept in `meta`.
-    pub fn unread_channels(&self) -> Vec<String> {
-        self.meta(UNREAD_CHANNELS)
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+    /// The channels marked unread (thread ids) with the new posts named for
+    /// each (ids only), kept in `meta`. An older list of thread ids reads as
+    /// channels with no posts named.
+    pub fn unread_channels(&self) -> Posts {
+        let Some(json) = self.meta(UNREAD_CHANNELS) else {
+            return Posts::new();
+        };
+        let mut channels = serde_json::from_str::<Posts>(&json).unwrap_or_else(|_| {
+            serde_json::from_str::<Vec<String>>(&json)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|channel| (channel, Vec::new()))
+                .collect()
+        });
+        for posts in channels.values_mut() {
+            let extra = posts.len().saturating_sub(POST_LIMIT);
+            posts.drain(..extra);
+        }
+        channels
     }
 
-    pub fn save_unread_channels(&self, channels: &[String]) -> rusqlite::Result<()> {
-        self.set_meta(UNREAD_CHANNELS, &to_json(&channels))
+    pub fn save_unread_channels(&self, channels: &Posts) -> rusqlite::Result<()> {
+        self.set_meta(UNREAD_CHANNELS, &to_json(channels))
     }
 
     pub fn upsert_chat(&self, chat: &Chat) -> rusqlite::Result<()> {
@@ -427,6 +442,45 @@ impl Store {
             row.get::<_, String>(0)
         })?;
         Ok(rows.filter_map(|json| from_json(&json.ok()?)).collect())
+    }
+
+    /// The cached messages of a conversation with these ids (a channel's root
+    /// posts, replies inside), oldest first. Reads the cache only.
+    pub fn messages_by_ids(
+        &self,
+        conversation: &ConversationId,
+        ids: &[String],
+    ) -> rusqlite::Result<Vec<Message>> {
+        let mut query = self
+            .db
+            .prepare("SELECT json FROM messages WHERE conversation = ?1 AND id = ?2")?;
+        let mut found = Vec::new();
+        for id in ids {
+            let json = query
+                .query_row(params![conversation.key(), id], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()?;
+            found.extend(json.and_then(|json| from_json::<Message>(&json)));
+        }
+        found.sort_by_key(|m| m.created);
+        Ok(found)
+    }
+
+    /// Replaces a cached channel post's replies with the ones Graph returned.
+    /// Does nothing when the post is not cached.
+    pub fn save_replies(
+        &mut self,
+        conversation: &ConversationId,
+        root: &str,
+        replies: &[Message],
+    ) -> rusqlite::Result<()> {
+        let mut found = self.messages_by_ids(conversation, &[root.to_owned()])?;
+        let Some(mut post) = found.pop() else {
+            return Ok(());
+        };
+        post.replies = replies.to_vec();
+        self.save_messages(conversation, &[post])
     }
 
     /// The newest `limit` messages of a conversation created after `after`
@@ -820,6 +874,7 @@ mod tests {
     use super::*;
     use crate::html::RichText;
     use crate::model::Preview;
+    use crate::unread::Post;
 
     fn message(id: &str, created: i64, text: &str) -> Message {
         Message {
@@ -1124,14 +1179,93 @@ mod tests {
     }
 
     #[test]
-    fn unread_channels_are_kept() {
+    fn unread_channels_are_kept_with_their_posts() {
         let store = Store::in_memory().unwrap();
         assert!(store.unread_channels().is_empty());
-        let channels = vec!["19:a@thread.tacv2".to_owned()];
+        let mut channels = Posts::new();
+        channels.insert(
+            "19:a@thread.tacv2".to_owned(),
+            vec![Post {
+                root: "100".into(),
+                message: "101".into(),
+                at: 5,
+            }],
+        );
+        channels.insert("19:b@thread.tacv2".to_owned(), Vec::new());
         store.save_unread_channels(&channels).unwrap();
         assert_eq!(store.unread_channels(), channels);
-        store.save_unread_channels(&[]).unwrap();
+        store.save_unread_channels(&Posts::new()).unwrap();
         assert!(store.unread_channels().is_empty());
+    }
+
+    /// The first format was a plain list of thread ids.
+    #[test]
+    fn an_old_list_of_unread_channels_still_loads() {
+        let store = Store::in_memory().unwrap();
+        store
+            .set_meta(
+                UNREAD_CHANNELS,
+                r#"["19:a@thread.tacv2","19:b@thread.tacv2"]"#,
+            )
+            .unwrap();
+        let channels = store.unread_channels();
+        assert_eq!(channels.len(), 2);
+        assert!(channels.values().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn unread_posts_are_capped_per_channel_on_load() {
+        let store = Store::in_memory().unwrap();
+        let posts: Vec<Post> = (0..POST_LIMIT + 10)
+            .map(|n| Post {
+                root: "1".into(),
+                message: n.to_string(),
+                at: 0,
+            })
+            .collect();
+        let mut channels = Posts::new();
+        channels.insert("19:a@thread.tacv2".to_owned(), posts);
+        store.save_unread_channels(&channels).unwrap();
+        let loaded = store.unread_channels();
+        let list = &loaded["19:a@thread.tacv2"];
+        assert_eq!(list.len(), POST_LIMIT);
+        assert_eq!(list[0].message, "10", "the oldest are dropped");
+    }
+
+    #[test]
+    fn messages_by_ids_and_saved_replies() {
+        let mut store = Store::in_memory().unwrap();
+        let channel = ConversationId::Channel {
+            team: "t".into(),
+            channel: "19:c@thread.tacv2".into(),
+        };
+        store
+            .save_messages(
+                &channel,
+                &[message("100", 10, "root"), message("200", 20, "other")],
+            )
+            .unwrap();
+        let ids = ["200".to_owned(), "100".to_owned(), "999".to_owned()];
+        let found = store.messages_by_ids(&channel, &ids).unwrap();
+        let got: Vec<_> = found.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(got, ["100", "200"]);
+        store
+            .save_replies(&channel, "100", &[message("101", 15, "reply")])
+            .unwrap();
+        let found = store
+            .messages_by_ids(&channel, &["100".to_owned()])
+            .unwrap();
+        assert_eq!(found[0].replies.len(), 1);
+        // An uncached root is left alone.
+        store
+            .save_replies(&channel, "555", &[message("556", 1, "x")])
+            .unwrap();
+        assert!(
+            store
+                .messages_by_ids(&channel, &["555".to_owned()])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

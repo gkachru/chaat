@@ -36,6 +36,40 @@ impl Worker {
             out.send(AccountEvent::Unread(lists));
         });
     }
+
+    /// Answers `AccountCommand::UnreadPosts` from the local cache only: the
+    /// cached root posts the hints named, grouped by thread.
+    pub(super) fn unread_posts(
+        &mut self,
+        channels: Vec<(ConversationId, Vec<crate::unread::Post>)>,
+    ) {
+        let Some(account) = &self.account else { return };
+        let me = account.record.user_id().to_owned();
+        let store = Arc::clone(&account.store);
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            let lists = {
+                let store = store.lock().unwrap_or_else(|p| p.into_inner());
+                channels
+                    .into_iter()
+                    .map(|(channel, posts)| {
+                        let mut roots: Vec<String> = Vec::new();
+                        for post in &posts {
+                            if !roots.contains(&post.root) {
+                                roots.push(post.root.clone());
+                            }
+                        }
+                        let cached = store.messages_by_ids(&channel, &roots).unwrap_or_else(|_| {
+                            log::warn!("could not read the cached channel posts");
+                            Vec::new()
+                        });
+                        (channel, crate::unread::resolve(cached, &posts, &me))
+                    })
+                    .collect()
+            };
+            out.send(AccountEvent::UnreadPosts(lists));
+        });
+    }
 }
 
 #[cfg(test)]

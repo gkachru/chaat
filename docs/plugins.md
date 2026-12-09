@@ -663,6 +663,15 @@ Rules:
   keeps no read state for channels, so this is local to Chaat: it is kept in
   the account's cache (at most 1,000 channels) and never reaches Teams.
   Posts made while Chaat or the plugin was not running are not known.
+  Chaat also keeps the hint's `root` and `message` ids for the channel
+  (message ids only, at most 50 a channel, the oldest dropped; no text, no
+  names), in the same local cache entry. The Unread section uses them to
+  show the new posts and replies of that channel as a card: it looks the
+  ids up in the local cache, and when it opens it fetches the channel's
+  newest page, or a cached post's replies, through the usual Graph paths
+  (`Trigger::Opened`, shared with the chats' cap of 20 a visit), only for a
+  channel the account lists and a hint named. Without channel reading
+  permission the card says "New posts" and offers Open only.
 - Chaat never sends the plugin anything for this need, and never logs hints.
 - A plugin should send one line per conversation at a time, not one per
   Teams event, and keep the newest change of a burst rather than drop it:

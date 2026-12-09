@@ -229,8 +229,9 @@ pub enum AccountCommand {
     },
     /// Keeps a message until Graph confirms it, so a restart can resend it.
     SaveOutbox(crate::outbox::OutboxEntry),
-    /// Keeps the channels marked unread (thread ids) in the local cache.
-    SaveUnreadChannels(Vec<String>),
+    /// Keeps the channels marked unread (thread ids) and the new posts named
+    /// for each (ids only) in the local cache.
+    SaveUnreadChannels(crate::unread::Posts),
     /// Forgets an unsent message (by its local id).
     DropOutbox(String),
     /// Sends a kept message again after a restart, once the conversation's
@@ -338,6 +339,9 @@ pub enum AccountCommand {
     /// them), for the Unread section: not system, not deleted, not mine,
     /// oldest first, at most `UNREAD_MESSAGE_LIMIT` a chat (local cache only).
     Unread(Vec<(ConversationId, Option<Millis>)>),
+    /// What the cache holds for the new posts and replies each unread channel
+    /// names, grouped by thread (local cache only).
+    UnreadPosts(Vec<(ConversationId, Vec<crate::unread::Post>)>),
     /// Find in one open conversation. Without `remote`, local hits only.
     /// With it (the query has paused), the local hits merged with Microsoft
     /// Search hits for the same conversation, in one event.
@@ -479,7 +483,7 @@ pub enum AccountEvent {
     },
     /// The channels marked unread before the last exit (thread ids), once
     /// per account start, after the cached channels.
-    UnreadChannels(Vec<String>),
+    UnreadChannels(crate::unread::Posts),
     /// Drafts and unconfirmed messages saved before the last exit, once per
     /// account start, after the cached chats.
     Restored {
@@ -515,6 +519,8 @@ pub enum AccountEvent {
     Files(Vec<SharedFile>),
     /// The unread messages of the chats asked for (`AccountCommand::Unread`).
     Unread(Vec<(ConversationId, Vec<Message>)>),
+    /// The cached posts of unread channels (`AccountCommand::UnreadPosts`).
+    UnreadPosts(Vec<(ConversationId, crate::unread::ChannelUnread)>),
     SearchResults {
         query: String,
         hits: Vec<SearchHit>,

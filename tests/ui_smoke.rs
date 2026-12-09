@@ -10174,7 +10174,7 @@ fn unread_channels_show_on_their_team_and_the_rail() {
             ] {
                 h.app.accounts[account]
                     .unread_channels
-                    .insert(channel.into());
+                    .insert(channel.into(), Vec::new());
             }
             h.app.accounts[account]
                 .expanded_teams
@@ -10390,6 +10390,147 @@ fn unread_section_fits_narrow_and_wide() {
             assert!(find_text(&h, "All accounts").is_empty());
         }
     }
+}
+
+const DESKTOP_CHANNEL: &str = "19:eng-desktop@thread.tacv2";
+
+/// A channel marked unread with two threads in the cache: replies under an
+/// older post, and a new post.
+fn add_unread_channel(h: &mut Harness) -> ConversationId {
+    let now = chaat::time::now();
+    let channel = ConversationId::Channel {
+        team: "t-eng".into(),
+        channel: DESKTOP_CHANNEL.into(),
+    };
+    let post = |id: &str, author: &str, at: i64, text: &str| chaat::model::Message {
+        id: id.into(),
+        author: author.into(),
+        author_id: Some(format!("u-{}", author.to_lowercase())),
+        created: now - at,
+        modified: now - at,
+        body: chaat::html::RichText::plain(text),
+        ..Default::default()
+    };
+    let account = h.app.active;
+    let unread = chaat::unread::Post {
+        root: "100".into(),
+        message: "101".into(),
+        at: now,
+    };
+    let a = &mut h.app.accounts[account];
+    a.unread_channels
+        .insert(DESKTOP_CHANNEL.into(), vec![unread]);
+    a.unread_threads.insert(
+        channel.clone(),
+        vec![
+            chaat::unread::Thread {
+                root: post(
+                    "100",
+                    "Hedy",
+                    600_000,
+                    "Which scopes does the section need?",
+                ),
+                root_new: false,
+                replies: vec![post("101", "Ada", 120_000, "Only ChannelMessage.Read.All")],
+            },
+            chaat::unread::Thread {
+                root: post("200", "Grace", 60_000, "The desktop build is green"),
+                root_new: true,
+                replies: Vec::new(),
+            },
+        ],
+    );
+    channel
+}
+
+#[test]
+fn unread_channel_cards_show_threads_filter_and_act() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size.x = width;
+            h.app.settings.theme = theme.clone();
+            h.frames(2);
+            let channel = add_unread_channel(&mut h);
+            h.act(Action::Navigate(Section::Unread));
+            h.frames(2);
+            h.app.rings.clear();
+            for state in h.app.plugins.values_mut() {
+                state.sign_in.clear();
+            }
+            h.frames(2);
+            let label = format!("{width} {theme:?}");
+            // The Type filter offers Channels and keeps only channel cards.
+            click_text(&mut h, "Filter");
+            click_text(&mut h, "Channels");
+            assert_eq!(
+                h.app.unread_view.filter.kind,
+                chaat::unread::KindFilter::Channels
+            );
+            h.click(egui::pos2(width - 20.0, 600.0));
+            h.frames(2);
+            assert!(find_text(&h, "On-call").is_empty(), "{label}");
+            assert!(
+                !find_text(&h, "Engineering › Desktop clients").is_empty(),
+                "{label}: {:?}",
+                painted_texts(&h)
+            );
+            assert!(!find_text(&h, "Only ChannelMessage.Read.All").is_empty());
+            assert!(!find_text(&h, "The desktop build is green").is_empty());
+            assert!(
+                !find_text(&h, "Hedy: Which scopes does the section need?").is_empty(),
+                "the older post shows as context: {label}"
+            );
+            assert!(
+                painted_texts(&h).iter().any(|t| t.starts_with("2 new")),
+                "{label}"
+            );
+            for text in painted_shapes(&h).into_iter().filter_map(|s| match s {
+                egui::epaint::Shape::Text(t) if !t.galley.job.text.is_empty() => Some(t),
+                _ => None,
+            }) {
+                assert!(
+                    text.visual_bounding_rect().right() <= width + 1.0,
+                    "{:?} overflows: {label}",
+                    text.galley.job.text
+                );
+            }
+            // Open goes to the newest post; Mark read names the channel.
+            let open = ring_text_pos(&h, "Open").expect("Open is painted");
+            let actions = captured_click(&mut h, open);
+            assert!(
+                actions.iter().any(|a| matches!(
+                    a,
+                    Action::OpenMessage { conversation, message }
+                        if *conversation == channel && message == "200"
+                )),
+                "{label}: {actions:?}"
+            );
+            let mark = ring_text_pos(&h, "Mark read").expect("Mark read is painted");
+            let actions = captured_click(&mut h, mark);
+            assert!(
+                actions.iter().any(|a| matches!(
+                    a,
+                    Action::MarkUnreadCardRead { chat, .. } if chat == DESKTOP_CHANNEL
+                )),
+                "{label}: {actions:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unread_channel_without_cached_posts_says_new_posts() {
+    let mut h = Harness::new();
+    h.frames(2);
+    h.app.accounts[h.app.active]
+        .unread_channels
+        .insert(DESKTOP_CHANNEL.into(), Vec::new());
+    h.app.unread_view.filter.kind = chaat::unread::KindFilter::Channels;
+    h.act(Action::Navigate(Section::Unread));
+    h.frames(2);
+    assert!(!find_text(&h, "New posts").is_empty());
+    assert!(!find_text(&h, "1 channel").is_empty());
 }
 
 #[test]

@@ -2398,3 +2398,316 @@ fn mark_all_read_is_confirmed_first() {
     let (single, many) = mark_read_commands(&mut commands);
     assert!(single.is_empty() && many.is_empty());
 }
+
+// -- Unread channels ----------------------------------------------------------
+
+const TEAM: &str = "t-eng";
+
+fn channel_id(n: usize) -> String {
+    format!("19:c{n:02}@thread.tacv2")
+}
+
+fn channel_conversation(n: usize) -> ConversationId {
+    ConversationId::Channel {
+        team: TEAM.into(),
+        channel: channel_id(n),
+    }
+}
+
+fn post(root: &str, message: &str) -> crate::unread::Post {
+    crate::unread::Post {
+        root: root.into(),
+        message: message.into(),
+        at: 5,
+    }
+}
+
+/// An app whose first account lists `count` channels, all unread with one new
+/// post named, and may read channel messages.
+fn unread_channels_app(count: usize) -> (App, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+    let (mut app, commands) = app();
+    app.teams = vec![crate::model::Team {
+        id: TEAM.into(),
+        name: "Eng".into(),
+        ..Default::default()
+    }];
+    app.channels.insert(
+        TEAM.into(),
+        (0..count)
+            .map(|n| crate::model::Channel {
+                id: channel_id(n),
+                team_id: TEAM.into(),
+                name: format!("Room {n}"),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    for n in 0..count {
+        app.unread_channels
+            .insert(channel_id(n), vec![post("100", "101")]);
+    }
+    app.channel_access = Access::Granted;
+    (app, commands)
+}
+
+fn channel_commands(
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+) -> Vec<AccountCommand> {
+    sent(commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Account(
+                c @ (AccountCommand::UnreadPosts(_)
+                | AccountCommand::LoadReplies { .. }
+                | AccountCommand::SaveUnreadChannels(_)
+                | AccountCommand::MarkRead(_)
+                | AccountCommand::MarkReadMany(_)
+                | AccountCommand::Fetch {
+                    resource: Resource::Messages(ConversationId::Channel { .. }),
+                    ..
+                }),
+            ) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cached_post(id: &str, author: &str, created: i64, replies: Vec<Message>) -> Message {
+    Message {
+        author: author.into(),
+        author_id: Some(format!("u-{author}")),
+        replies,
+        ..message(id, created)
+    }
+}
+
+#[test]
+fn a_channel_card_comes_from_cached_posts_grouped_by_thread() {
+    let (mut app, _commands) = unread_channels_app(1);
+    let ctx = egui::Context::default();
+    app.unread_channels.insert(
+        channel_id(0),
+        vec![post("100", "101"), post("100", "102"), post("200", "200")],
+    );
+    let roots = vec![
+        cached_post(
+            "100",
+            "ada",
+            10,
+            vec![
+                cached_post("101", "bob", 20, vec![]),
+                cached_post("102", "cy", 30, vec![]),
+            ],
+        ),
+        cached_post("200", "dee", 40, vec![]),
+    ];
+    let found = crate::unread::resolve(roots, &app.unread_channels[&channel_id(0)], "u-me");
+    app.handle(
+        AccountEvent::UnreadPosts(vec![(channel_conversation(0), found)]),
+        &ctx,
+    );
+    let cards = app.unread_cards();
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card.title, "Eng › Room 0");
+    assert_eq!(card.kind, crate::unread::CardKind::Channel);
+    assert_eq!(card.threads.len(), 2);
+    assert!(!card.threads[0].root_new, "the first post is only context");
+    assert_eq!(card.threads[0].replies.len(), 2);
+    assert!(card.threads[1].root_new);
+    let ids: Vec<_> = card.messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["101", "102", "200"]);
+    assert_eq!(app.unread_channel_count(), 1);
+}
+
+#[test]
+fn an_unread_channel_without_cached_posts_is_a_new_posts_card() {
+    let (mut app, _commands) = unread_channels_app(1);
+    app.unread_channels.insert(channel_id(0), Vec::new());
+    let cards = app.unread_cards();
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].messages.is_empty() && cards[0].threads.is_empty());
+    // A channel the account no longer lists has no card.
+    app.unread_channels
+        .insert("19:gone@thread.tacv2".into(), Vec::new());
+    assert_eq!(app.unread_cards().len(), 1);
+}
+
+#[test]
+fn opening_unread_asks_the_cache_for_listed_unread_channels_only() {
+    let (mut app, mut commands) = unread_channels_app(2);
+    let ctx = egui::Context::default();
+    app.unread_channels
+        .insert("19:gone@thread.tacv2".into(), vec![post("1", "1")]);
+    let _ = sent(&mut commands);
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let queries: Vec<_> = channel_commands(&mut commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            AccountCommand::UnreadPosts(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(queries.len(), 1);
+    let named: Vec<_> = queries[0].iter().map(|(c, _)| c.clone()).collect();
+    assert_eq!(named, [channel_conversation(0), channel_conversation(1)]);
+    assert_eq!(queries[0][0].1, [post("100", "101")]);
+}
+
+fn absent(root: &str) -> crate::unread::ChannelUnread {
+    crate::unread::ChannelUnread {
+        absent_roots: vec![root.into()],
+        ..Default::default()
+    }
+}
+
+fn fetched_channels(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Vec<String> {
+    channel_commands(commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            AccountCommand::Fetch {
+                resource: Resource::Messages(ConversationId::Channel { channel, .. }),
+                trigger: Trigger::Opened,
+            } => Some(channel),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn missing_posts_fetch_only_named_channels_once_within_the_shared_cap() {
+    let (mut app, mut commands) = unread_channels_app(30);
+    let ctx = egui::Context::default();
+    // Fifteen stale chats use part of the visit's twenty.
+    app.chats = (0..15)
+        .map(|n| unread_chat(&format!("19:c{n:02}"), 1000 + n, Some(1)))
+        .collect();
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    // One more channel the plugin never named.
+    app.unread_channels.remove(&channel_id(29));
+    let lists: Vec<_> = (0..30)
+        .map(|n| (channel_conversation(n), absent("100")))
+        .collect();
+    app.handle(AccountEvent::UnreadPosts(lists.clone()), &ctx);
+    let fetched = fetched_channels(&mut commands);
+    assert_eq!(fetched.len(), 5, "20 a visit, 15 went to chats");
+    assert_eq!(fetched[0], channel_id(0));
+    assert!(!fetched.contains(&channel_id(29)), "not named by a hint");
+    // The same answer again asks for nothing new.
+    app.handle(AccountEvent::UnreadPosts(lists), &ctx);
+    assert!(fetched_channels(&mut commands).is_empty());
+    // A new visit starts the budget again.
+    app.apply(Action::Navigate(Section::Chats), &ctx);
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    app.handle(
+        AccountEvent::UnreadPosts(vec![(channel_conversation(20), absent("100"))]),
+        &ctx,
+    );
+    assert_eq!(fetched_channels(&mut commands), [channel_id(20)]);
+}
+
+#[test]
+fn a_missing_reply_loads_its_thread_once_and_nothing_without_access() {
+    let (mut app, mut commands) = unread_channels_app(1);
+    let ctx = egui::Context::default();
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    let found = crate::unread::ChannelUnread {
+        absent_replies: vec!["100".into()],
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        app.handle(
+            AccountEvent::UnreadPosts(vec![(channel_conversation(0), found.clone())]),
+            &ctx,
+        );
+    }
+    let loads: Vec<_> = channel_commands(&mut commands)
+        .into_iter()
+        .filter(|c| matches!(c, AccountCommand::LoadReplies { root, .. } if root == "100"))
+        .collect();
+    assert_eq!(loads.len(), 1);
+
+    // Without channel access the card stays as "New posts".
+    let (mut app, mut commands) = unread_channels_app(1);
+    app.channel_access = Access::NeedsConsent;
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    app.handle(
+        AccountEvent::UnreadPosts(vec![(channel_conversation(0), absent("100"))]),
+        &ctx,
+    );
+    assert!(fetched_channels(&mut commands).is_empty());
+    assert_eq!(app.unread_cards().len(), 1);
+}
+
+#[test]
+fn mark_read_clears_a_channel_locally_and_saves() {
+    let (mut app, mut commands) = unread_channels_app(2);
+    let ctx = egui::Context::default();
+    app.chats = vec![unread_chat("19:a", 100, Some(50))];
+    app.unread_messages
+        .insert(ConversationId::Chat("19:a".into()), vec![message("x", 60)]);
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::MarkUnreadCardRead {
+            account: 0,
+            chat: channel_id(0),
+        },
+        &ctx,
+    );
+    let commands = channel_commands(&mut commands);
+    assert_eq!(commands.len(), 1, "no Graph write: {commands:?}");
+    let AccountCommand::SaveUnreadChannels(saved) = &commands[0] else {
+        panic!("expected a save, got {commands:?}");
+    };
+    assert_eq!(saved.keys().collect::<Vec<_>>(), [&channel_id(1)]);
+    assert!(!app.unread_channels.contains_key(&channel_id(0)));
+    // The card stays listed, dimmed, until the section is left.
+    assert!(app.unread_cards().iter().any(|c| c.id() == channel_id(0)));
+    assert!(app.unread_view.read.contains(&(0, channel_id(0))));
+    app.apply(Action::Navigate(Section::Chats), &ctx);
+    assert!(!app.unread_cards().iter().any(|c| c.id() == channel_id(0)));
+}
+
+#[test]
+fn mark_all_read_clears_channels_and_marks_only_chats_in_graph() {
+    let (mut app, mut commands) = unread_channels_app(2);
+    let ctx = egui::Context::default();
+    app.chats = vec![unread_chat("19:a", 100, Some(50))];
+    app.unread_messages
+        .insert(ConversationId::Chat("19:a".into()), vec![message("x", 60)]);
+    app.section = Section::Unread;
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::MarkAllRead {
+            chats: vec![(0, "19:a".into()), (0, channel_id(0)), (0, channel_id(1))],
+        },
+        &ctx,
+    );
+    let commands = channel_commands(&mut commands);
+    let many: Vec<_> = commands
+        .iter()
+        .filter_map(|c| match c {
+            AccountCommand::MarkReadMany(chats) => Some(chats.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(many, [["19:a".to_owned()]]);
+    assert!(app.unread_channels.is_empty());
+    assert!(commands.iter().any(|c| matches!(
+        c,
+        AccountCommand::SaveUnreadChannels(saved) if saved.is_empty()
+    )));
+    assert_eq!(app.unread_cards().len(), 3, "all stay listed, dimmed");
+}
+
+#[test]
+fn the_rail_count_adds_unread_channels_to_chats() {
+    let (mut app, _commands) = unread_channels_app(2);
+    app.chats = vec![unread_chat("19:a", 100, Some(50))];
+    assert_eq!(app.unread_chats() + app.unread_channel_count(), 3);
+}

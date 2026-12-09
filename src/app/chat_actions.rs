@@ -69,8 +69,9 @@ impl App {
         self.mark_read(&chat);
     }
 
-    /// The Unread section's cards: every unread chat of the accounts shown,
-    /// then the cards marked read this visit that no longer count as unread.
+    /// The Unread section's cards: every unread chat and channel of the
+    /// accounts shown, then the cards marked read this visit that no longer
+    /// count as unread.
     pub(crate) fn unread_cards(&self) -> Vec<crate::unread::Card> {
         let shown: Vec<usize> = if self.unified_view() {
             (0..self.accounts.len()).collect()
@@ -100,6 +101,7 @@ impl App {
                 let muted = self.settings.notify.muted_chats.contains(&chat.id);
                 cards.extend(crate::unread::Card::build(index, chat, messages, me, muted));
             }
+            cards.extend(self.unread_channel_cards(index));
         }
         for kept in &self.unread_view.kept {
             let listed = cards
@@ -117,15 +119,14 @@ impl App {
     fn remember_read_cards(&mut self, chats: &[(usize, String)]) {
         let cards = self.unread_cards();
         for (account, chat) in chats {
-            let id = ConversationId::Chat(chat.clone());
             if let Some(card) = cards
                 .iter()
-                .find(|c| c.account == *account && c.conversation == id)
+                .find(|c| c.account == *account && c.id() == chat)
                 && !self
                     .unread_view
                     .kept
                     .iter()
-                    .any(|k| k.account == *account && k.conversation == id)
+                    .any(|k| k.account == *account && k.id() == chat)
             {
                 self.unread_view.kept.push(card.clone());
             }
@@ -140,14 +141,24 @@ impl App {
         ctx: &egui::Context,
     ) {
         self.remember_read_cards(&[(account, chat.clone())]);
+        if self.is_unread_channel(account, &chat) {
+            // Teams keeps no read state for channels: cleared on this device.
+            self.clear_unread_channels(&[(account, chat)]);
+            return;
+        }
         self.apply_for_account(account, Action::MarkChatRead(chat), ctx);
     }
 
     /// Marks the given chats read, one command per account so the worker can
-    /// pace the requests. A chat the person kept unread stays unread.
+    /// pace the requests. A chat the person kept unread stays unread. The
+    /// channels among them are cleared on this device.
     pub(super) fn apply_mark_all_read(&mut self, chats: Vec<(usize, String)>) {
         self.overlay = None;
         self.remember_read_cards(&chats);
+        let (channels, chats): (Vec<_>, Vec<_>) = chats
+            .into_iter()
+            .partition(|(account, id)| self.is_unread_channel(*account, id));
+        self.clear_unread_channels(&channels);
         let mut by_account: Vec<(usize, Vec<String>)> = Vec::new();
         for (account, chat) in chats {
             if account >= self.accounts.len() {
