@@ -382,6 +382,8 @@ pub struct Account {
     /// The unread messages of each unread chat for the Unread section (a
     /// local query, see `AccountCommand::Unread`).
     pub unread_messages: HashMap<ConversationId, Vec<Message>>,
+    /// The cached message before each unread chat's first unread one.
+    pub unread_context: HashMap<ConversationId, Message>,
     pub photos: HashMap<String, Image>,
     /// Display names Graph left out of system events, looked up by id.
     pub names: HashMap<String, String>,
@@ -488,6 +490,7 @@ impl Account {
             recordings: Vec::new(),
             files: Vec::new(),
             unread_messages: HashMap::new(),
+            unread_context: HashMap::new(),
             photos: HashMap::new(),
             names: HashMap::new(),
             names_asked: HashSet::new(),
@@ -1696,6 +1699,7 @@ impl App {
             AccountEvent::Recordings(list) => self.recordings = list,
             AccountEvent::Files(list) => self.files = list,
             AccountEvent::Unread(lists) => self.unread_messages.extend(lists),
+            AccountEvent::UnreadContext(list) => self.unread_context.extend(list),
             AccountEvent::SearchResults {
                 query,
                 hits,

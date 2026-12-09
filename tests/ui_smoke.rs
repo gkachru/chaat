@@ -10214,6 +10214,66 @@ fn open_unread(width: f32, theme: &ThemeChoice) -> Harness {
     h
 }
 
+/// The labelled buttons of the last frame, top to bottom, from the
+/// accessibility tree (icon buttons paint no text).
+fn labelled_buttons(h: &mut Harness) -> Vec<(String, egui::Rect)> {
+    h.ctx.enable_accesskit();
+    h.time += 1.0 / 60.0;
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size)),
+        time: Some(h.time),
+        ..Default::default()
+    };
+    let app = &mut h.app;
+    let mut output = h.ctx.run_ui(input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.observe_window(&ctx);
+        app.background(&ctx);
+        chaat::ui::show(app, ui);
+    });
+    output.textures_delta.clear();
+    h.shapes = output.shapes;
+    let update = output
+        .platform_output
+        .accesskit_update
+        .expect("accesskit is on");
+    let mut found: Vec<(String, egui::Rect)> = update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .filter_map(|(_, node)| {
+            let label = node.label()?.to_owned();
+            let b = node.bounds()?;
+            Some((
+                label,
+                egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                ),
+            ))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.1.top()
+            .total_cmp(&b.1.top())
+            .then(a.1.left().total_cmp(&b.1.left()))
+    });
+    found
+}
+
+/// Where the first button labelled `label` is.
+fn button_pos(h: &mut Harness, label: &str) -> Option<egui::Pos2> {
+    labelled_buttons(h)
+        .into_iter()
+        .find(|(l, _)| l == label)
+        .map(|(_, rect)| rect.center())
+}
+
+fn click_button(h: &mut Harness, label: &str) {
+    let pos = button_pos(h, label).unwrap_or_else(|| panic!("no {label} button"));
+    h.click(pos);
+}
+
 /// The top of the first painted text equal to `wanted`.
 fn text_top(h: &Harness, wanted: &str) -> Option<f32> {
     find_text(h, wanted).first().map(|t| t.pos.y)
@@ -10333,7 +10393,8 @@ fn unread_mark_all_asks_first() {
 #[test]
 fn unread_mark_read_dims_the_card_and_open_switches_account() {
     let mut h = open_unread(1280.0, &ThemeChoice::Dark);
-    let pos = ring_text_pos(&h, "Mark read").unwrap();
+    clear_unread_overlays(&mut h);
+    let pos = button_pos(&mut h, "Mark read").unwrap();
     let actions = captured_click(&mut h, pos);
     assert!(
         actions
@@ -10341,7 +10402,7 @@ fn unread_mark_read_dims_the_card_and_open_switches_account() {
             .any(|a| matches!(a, Action::MarkUnreadCardRead { .. })),
         "{actions:?}"
     );
-    let open = ring_text_pos(&h, "Open").unwrap();
+    let open = button_pos(&mut h, "Open").unwrap();
     let actions = captured_click(&mut h, open);
     assert!(
         actions
@@ -10496,7 +10557,7 @@ fn unread_channel_cards_show_threads_filter_and_act() {
                 );
             }
             // Open goes to the newest post; Mark read names the channel.
-            let open = ring_text_pos(&h, "Open").expect("Open is painted");
+            let open = button_pos(&mut h, "Open").expect("Open is painted");
             let actions = captured_click(&mut h, open);
             assert!(
                 actions.iter().any(|a| matches!(
@@ -10506,7 +10567,7 @@ fn unread_channel_cards_show_threads_filter_and_act() {
                 )),
                 "{label}: {actions:?}"
             );
-            let mark = ring_text_pos(&h, "Mark read").expect("Mark read is painted");
+            let mark = button_pos(&mut h, "Mark read").expect("Mark read is painted");
             let actions = captured_click(&mut h, mark);
             assert!(
                 actions.iter().any(|a| matches!(
@@ -10816,12 +10877,14 @@ fn unread_card_reactions_reply_box_and_snooze_menu_fit_and_work() {
             for emoji in &chaat::model::QUICK_REACTIONS[..chaat::model::BAR_REACTIONS] {
                 assert!(!find_text(&h, emoji).is_empty(), "{emoji} {width} {what}");
             }
-            assert!(!find_text(&h, "Reply").is_empty());
-            assert!(!find_text(&h, "Snooze").is_empty());
+            let names: Vec<String> = labelled_buttons(&mut h).into_iter().map(|b| b.0).collect();
+            for label in ["Reply", "Snooze", "Mark read", "Open"] {
+                assert!(names.iter().any(|n| n == label), "{label} {width} {what}");
+            }
             assert_text_fits(&h, width, &what);
 
             // Reply opens a one-line box with Send and Cancel.
-            click_text(&mut h, "Reply");
+            click_button(&mut h, "Reply");
             let open = h.app.unread_view.reply.clone().expect("a reply box");
             assert!(!find_text(&h, "Send").is_empty(), "{width} {what}");
             assert!(!find_text(&h, "Cancel").is_empty(), "{width} {what}");
@@ -10830,7 +10893,7 @@ fn unread_card_reactions_reply_box_and_snooze_menu_fit_and_work() {
             click_text(&mut h, "Cancel");
             assert!(h.app.unread_view.reply.is_none());
             // Typing then Enter pushes the reply for the card's account.
-            click_text(&mut h, "Reply");
+            click_button(&mut h, "Reply");
             h.frames(2);
             captured_frame(&mut h, vec![egui::Event::Text("Sure".into())]);
             let enter = egui::Event::Key {
@@ -10854,7 +10917,7 @@ fn unread_card_reactions_reply_box_and_snooze_menu_fit_and_work() {
 
             // The Snooze menu offers three times and hides the card.
             assert!(first_card_titles(&h) > 0);
-            click_text(&mut h, "Snooze");
+            click_button(&mut h, "Snooze");
             for label in ["Later today", "Tomorrow", "Next week"] {
                 assert!(!find_text(&h, label).is_empty(), "{label} {width} {what}");
             }
@@ -10871,7 +10934,7 @@ fn unread_filter_lists_snoozed_cards_and_unsnoozes_them() {
     let mut h = open_unread(1280.0, &ThemeChoice::Dark);
     clear_unread_overlays(&mut h);
     assert!(first_card_titles(&h) > 0);
-    click_text(&mut h, "Snooze");
+    click_button(&mut h, "Snooze");
     click_text(&mut h, "Later today");
     assert_eq!(first_card_titles(&h), 0);
     click_text(&mut h, "Filter");
@@ -10886,4 +10949,282 @@ fn unread_filter_lists_snoozed_cards_and_unsnoozes_them() {
     assert!(snoozed_count(&h) == 0);
     h.frames(2);
     assert!(!h.app.unread_view.snoozed, "back to the unread cards");
+}
+
+// -- Unread cards: summaries, runs, 1:1 layout, context, avatars ----------------
+
+fn card_message(
+    id: &str,
+    author: &str,
+    author_id: &str,
+    created: i64,
+    text: &str,
+) -> chaat::model::Message {
+    chaat::model::Message {
+        id: id.into(),
+        author: author.into(),
+        author_id: Some(author_id.into()),
+        created,
+        modified: created,
+        body: chaat::html::RichText::plain(text),
+        ..Default::default()
+    }
+}
+
+fn attachment(
+    kind: chaat::model::AttachmentKind,
+    name: Option<&str>,
+    content: Option<&str>,
+) -> chaat::model::Attachment {
+    chaat::model::Attachment {
+        id: "att".into(),
+        kind,
+        name: name.map(str::to_owned),
+        content_type: None,
+        url: None,
+        content: content.map(str::to_owned),
+    }
+}
+
+/// Puts `messages` in the on-call chat's cache as its only unread ones, and
+/// reads the other chats so the card sits at the top.
+fn set_oncall_unread(h: &mut Harness, messages: Vec<chaat::model::Message>) {
+    let later = chaat::time::now() + 10_000;
+    for chat in &mut h.app.chats {
+        if chat.id != ONCALL_CHAT {
+            chat.last_read = Some(later);
+            chat.marked_unread = false;
+        }
+    }
+    let id = ConversationId::Chat(ONCALL_CHAT.into());
+    h.app.unread_messages.insert(id, messages);
+    h.frames(2);
+}
+
+fn shape_color(text: &egui::epaint::TextShape) -> egui::Color32 {
+    text.galley.job.sections[0].format.color
+}
+
+#[test]
+fn unread_cards_summarize_attachments_cards_and_images() {
+    use chaat::model::AttachmentKind;
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = open_unread(width, &theme);
+            clear_unread_overlays(&mut h);
+            let now = chaat::time::now();
+            let mut file = card_message("f", "Hedy", "u-hedy", now - 50_000, "Numbers attached");
+            file.attachments
+                .push(attachment(AttachmentKind::File, Some("Q4 plan.xlsx"), None));
+            let mut card = card_message("c", "Bot", "u-bot", now - 40_000, "");
+            card.attachments.push(attachment(
+                AttachmentKind::Card,
+                None,
+                Some(r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Deploy finished"},{"type":"TextBlock","text":"All 12 checks passed"}]}"#),
+            ));
+            let mut image = card_message("i", "Hedy", "u-hedy", now - 30_000, "");
+            image.body.blocks.push(chaat::html::Block::Image {
+                src: "x".into(),
+                alt: None,
+                width: None,
+                height: None,
+            });
+            let mystery = {
+                let mut m = card_message("o", "Grace", "u-grace", now - 20_000, "");
+                m.attachments
+                    .push(attachment(AttachmentKind::Other, None, None));
+                m
+            };
+            set_oncall_unread(&mut h, vec![file, card, image, mystery]);
+            // Only the newest three show: expand to see all four.
+            let key = format!("{}/{ONCALL_CHAT}", h.app.active);
+            h.app.unread_view.expanded.insert(key);
+            h.frames(2);
+            let what = format!("{width} {theme:?}");
+            for wanted in [
+                "Numbers attached",
+                "Q4 plan.xlsx",
+                "Deploy finished",
+                "All 12 checks passed",
+                "Image",
+                "Attachment",
+            ] {
+                assert!(
+                    !find_text(&h, wanted).is_empty(),
+                    "{wanted} is shown at {what}: {:?}",
+                    painted_texts(&h)
+                );
+            }
+            assert!(
+                find_text(&h, "Attachment or card").is_empty(),
+                "the old placeholder is gone"
+            );
+            assert_text_fits(&h, width, &what);
+        }
+    }
+}
+
+#[test]
+fn unread_cards_group_a_senders_run_under_one_header() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    clear_unread_overlays(&mut h);
+    let now = chaat::time::now();
+    set_oncall_unread(
+        &mut h,
+        vec![
+            card_message("a", "Hedy", "u-hedy", now - 100_000, "first line"),
+            card_message("b", "Hedy", "u-hedy", now - 90_000, "second line"),
+            card_message("c", "Grace", "u-grace", now - 80_000, "third line"),
+        ],
+    );
+    assert_eq!(find_text(&h, "Hedy").len(), 1, "{:?}", painted_texts(&h));
+    assert_eq!(find_text(&h, "Grace").len(), 1);
+    for line in ["first line", "second line", "third line"] {
+        assert_eq!(find_text(&h, line).len(), 1, "{line}");
+    }
+    // The same sender after a long pause starts a new header.
+    set_oncall_unread(
+        &mut h,
+        vec![
+            card_message("a", "Hedy", "u-hedy", now - 1_000_000, "early"),
+            card_message("b", "Hedy", "u-hedy", now - 90_000, "late"),
+        ],
+    );
+    assert_eq!(find_text(&h, "Hedy").len(), 2);
+}
+
+#[test]
+fn a_one_on_one_card_drops_the_sender_and_keeps_times() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = open_unread(1280.0, &theme);
+        clear_unread_overlays(&mut h);
+        let title = katherine_title(&h);
+        let now = chaat::time::now();
+        let id = ConversationId::Chat(KATHERINE_CHAT.into());
+        h.app.unread_messages.insert(
+            id,
+            vec![card_message(
+                "k1",
+                &title,
+                "u-katherine",
+                now - 120_000,
+                "Quick question",
+            )],
+        );
+        h.frames(2);
+        assert!(!find_text(&h, "Quick question").is_empty());
+        // The title shows once in the sidebar and once as the card's title,
+        // never again as a sender line.
+        let before = find_text(&h, &title).len();
+        assert!(
+            before == 2,
+            "{before} copies of {title:?}: {:?}",
+            painted_texts(&h)
+        );
+        assert!(
+            !find_text(&h, &chaat::time::clock(now - 120_000)).is_empty(),
+            "the time column shows the clock"
+        );
+    }
+}
+
+#[test]
+fn a_chat_card_shows_cached_context_dimmed_and_nothing_when_missing() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = open_unread(1280.0, &theme);
+        clear_unread_overlays(&mut h);
+        let now = chaat::time::now();
+        let oncall = ConversationId::Chat(ONCALL_CHAT.into());
+        set_oncall_unread(
+            &mut h,
+            vec![card_message(
+                "n",
+                "Grace",
+                "u-grace",
+                now - 60_000,
+                "the new one",
+            )],
+        );
+        h.app.unread_context.remove(&oncall);
+        h.frames(2);
+        assert!(
+            !painted_texts(&h)
+                .iter()
+                .any(|t| t.contains("an earlier line")),
+            "no context when the cache has none"
+        );
+        h.app.unread_context.insert(
+            oncall,
+            card_message("p", "Hedy", "u-hedy", now - 120_000, "an earlier line"),
+        );
+        h.frames(2);
+        let palette = h.app.palette;
+        let found: Vec<_> = painted_shapes(&h)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::epaint::Shape::Text(t) if t.galley.job.text == "Hedy: an earlier line" => {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", painted_texts(&h));
+        assert_eq!(shape_color(found[0]), palette.dim, "dimmed in {theme:?}");
+        // A context older than... newer than the first unread one is dropped.
+        h.app.unread_context.insert(
+            ConversationId::Chat(ONCALL_CHAT.into()),
+            card_message("q", "Hedy", "u-hedy", now, "from the future"),
+        );
+        h.frames(2);
+        assert!(find_text(&h, "Hedy: from the future").is_empty());
+    }
+}
+
+#[test]
+fn unread_card_title_opens_and_actions_are_reachable() {
+    for width in [720.0, 1280.0] {
+        let mut h = open_unread(width, &ThemeChoice::Dark);
+        clear_unread_overlays(&mut h);
+        let names: Vec<String> = labelled_buttons(&mut h).into_iter().map(|b| b.0).collect();
+        for want in ["Open", "Mark read", "Snooze", "Reply", "Like"] {
+            assert!(
+                names.iter().any(|n| n == want),
+                "{want} at {width}: {names:?}"
+            );
+        }
+        for (label, rect) in labelled_buttons(&mut h) {
+            assert!(rect.right() <= width + 1.0, "{label} overflows at {width}");
+        }
+        // Clicking the title opens the conversation.
+        let pos = ring_text_pos(&h, "On-call")
+            .into_iter()
+            .chain(
+                find_text(&h, "On-call")
+                    .last()
+                    .map(|t| t.pos + t.galley.rect.center().to_vec2()),
+            )
+            .last()
+            .unwrap();
+        let actions = captured_click(&mut h, pos);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::OpenConversation(_))),
+            "{actions:?}"
+        );
+    }
+}
+
+#[test]
+fn unread_cards_draw_avatars_in_both_themes() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let h = open_unread(1280.0, &theme);
+        let circles = painted_shapes(&h)
+            .into_iter()
+            .filter(
+                |s| matches!(s, egui::epaint::Shape::Circle(c) if (c.radius - 16.0).abs() < 0.6),
+            )
+            .count();
+        assert!(circles >= 1, "an avatar circle is painted in {theme:?}");
+    }
 }

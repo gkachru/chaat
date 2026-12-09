@@ -9,6 +9,11 @@ fn keep_unread(messages: &mut Vec<Message>, me: &str) {
     messages.retain(|m| !m.system && !m.deleted && !m.is_from(me));
 }
 
+/// Whether a cached message can be the context line above a card.
+fn context_ok(message: &Message) -> bool {
+    !message.system && !message.deleted
+}
+
 impl Worker {
     /// Answers `AccountCommand::Unread` from the local cache only.
     pub(super) fn unread(&mut self, chats: Vec<(ConversationId, Option<crate::model::Millis>)>) {
@@ -17,6 +22,7 @@ impl Worker {
         let store = Arc::clone(&account.store);
         let out = self.out.clone();
         tokio::spawn(async move {
+            let mut context = Vec::new();
             let lists = {
                 let store = store.lock().unwrap_or_else(|p| p.into_inner());
                 chats
@@ -28,12 +34,24 @@ impl Worker {
                                 log::warn!("could not read the cached unread messages");
                                 Vec::new()
                             });
+                        // The unread run starts after the read point: what
+                        // sits just before its first message is the context.
+                        let start = found.first().map(|m| m.created);
                         keep_unread(&mut found, &me);
+                        if let Some(start) = start.filter(|_| !found.is_empty())
+                            && let Ok(before) = store.messages_before(&chat, start, 5)
+                            && let Some(last) = before.into_iter().rev().find(context_ok)
+                        {
+                            context.push((chat.clone(), last));
+                        }
                         (chat, found)
                     })
                     .collect()
             };
             out.send(AccountEvent::Unread(lists));
+            if !context.is_empty() {
+                out.send(AccountEvent::UnreadContext(context));
+            }
         });
     }
 

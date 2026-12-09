@@ -113,7 +113,16 @@ impl App {
                     })
                     .unwrap_or_default();
                 let muted = self.settings.notify.muted_chats.contains(&chat.id);
-                cards.extend(crate::unread::Card::build(index, chat, messages, me, muted));
+                let context = account
+                    .unread_context
+                    .get(&ConversationId::Chat(chat.id.clone()))
+                    .filter(|c| messages.first().is_some_and(|m| c.created < m.created))
+                    .cloned();
+                if let Some(mut card) = crate::unread::Card::build(index, chat, messages, me, muted)
+                {
+                    card.context = context;
+                    cards.push(card);
+                }
             }
             cards.extend(
                 self.unread_channel_cards(index)
@@ -163,7 +172,12 @@ impl App {
             .accounts
             .get(account)
             .and_then(|a| a.unread_channels.get(&chat).cloned());
-        self.unread_view.note_undo(account, &chat, posts);
+        let last_read = self
+            .accounts
+            .get(account)
+            .and_then(|a| a.chats.iter().find(|c| c.id == chat))
+            .map(|c| c.last_read);
+        self.unread_view.note_undo(account, &chat, posts, last_read);
         if self.is_unread_channel(account, &chat) {
             // Teams keeps no read state for channels: cleared on this device.
             self.clear_unread_channels(&[(account, chat)]);

@@ -102,6 +102,20 @@ impl App {
                 (id, found)
             })
             .collect();
+        // Cached context: the message before each chat's first unread one.
+        let context: Vec<_> = lists
+            .iter()
+            .filter_map(|(id, found)| {
+                let first = found.first()?;
+                let view = self.conversations.get(id)?;
+                let before = view
+                    .messages
+                    .iter()
+                    .rfind(|m| m.created < first.created && !m.system && !m.deleted)?;
+                Some((id.clone(), before.clone()))
+            })
+            .collect();
+        self.unread_context.extend(context);
         self.unread_messages.extend(lists);
     }
 

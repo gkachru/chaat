@@ -524,6 +524,9 @@ pub enum AccountEvent {
     Files(Vec<SharedFile>),
     /// The unread messages of the chats asked for (`AccountCommand::Unread`).
     Unread(Vec<(ConversationId, Vec<Message>)>),
+    /// For each of those chats, the cached message just before its first
+    /// unread one, as dimmed context (none when the cache lacks it).
+    UnreadContext(Vec<(ConversationId, Message)>),
     /// The cached posts of unread channels (`AccountCommand::UnreadPosts`).
     UnreadPosts(Vec<(ConversationId, crate::unread::ChannelUnread)>),
     SearchResults {

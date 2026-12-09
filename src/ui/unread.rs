@@ -70,6 +70,9 @@ pub struct ReadUndo {
     pub chat: String,
     /// A channel's new posts that were cleared (ids only).
     pub posts: Option<Vec<logic::Post>>,
+    /// A chat's `last_read` before Mark read moved it (`None`: unknown chat),
+    /// so undo shows its old unread messages again.
+    pub last_read: Option<Option<crate::model::Millis>>,
 }
 
 /// How many Mark reads one visit can undo.
@@ -77,11 +80,18 @@ const UNDO_LIMIT: usize = 20;
 
 impl UnreadView {
     /// Remembers a Mark read so U can undo it.
-    pub fn note_undo(&mut self, account: usize, chat: &str, posts: Option<Vec<logic::Post>>) {
+    pub fn note_undo(
+        &mut self,
+        account: usize,
+        chat: &str,
+        posts: Option<Vec<logic::Post>>,
+        last_read: Option<Option<crate::model::Millis>>,
+    ) {
         self.undo.push(ReadUndo {
             account,
             chat: chat.to_owned(),
             posts,
+            last_read,
         });
         let extra = self.undo.len().saturating_sub(UNDO_LIMIT);
         self.undo.drain(..extra);
@@ -864,6 +874,7 @@ fn draw_card(
     let palette = app.palette;
     let me = app.accounts.get(card.account).map_or("", |a| a.me());
     let selected = app.unread_view.selected == Some((card.account, card.conversation.clone()));
+    let one_on_one = card.kind == CardKind::Chat(ChatKind::OneOnOne);
     let stroke = if selected {
         egui::Stroke::new(2.0, palette.accent)
     } else {
@@ -880,124 +891,88 @@ fn draw_card(
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                card_header(ui, &palette, card, look, now);
+                if card_header(ui, app, card, look, now) {
+                    actions.extend(open_actions(card, active));
+                }
                 ui.add_space(8.0);
                 let hidden = card.messages.len().saturating_sub(SHOWN);
                 let first = if expanded { 0 } else { hidden };
-                if card.messages.is_empty() {
-                    let text = if card.kind == CardKind::Channel {
-                        "New posts"
-                    } else {
-                        "Marked as unread"
-                    };
-                    ui.label(
-                        egui::RichText::new(text)
-                            .font(theme::regular(13.0))
-                            .color(palette.dim),
-                    );
-                }
-                if hidden > 0 {
-                    let label = if expanded {
-                        "Show fewer".to_owned()
-                    } else {
-                        format!("{hidden} more")
-                    };
-                    let (hint, icon) = if expanded {
-                        ("Show only the newest messages", Icon::ChevronUp)
-                    } else {
-                        ("Show the earlier unread messages", Icon::ChevronDown)
-                    };
-                    if widgets::pill(ui, &palette, icon, &label, false)
-                        .on_hover_text(hint)
-                        .clicked()
+                ui.scope(|ui| {
+                    // The rows set their own gaps, like the chat view.
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if card.kind != CardKind::Channel
+                        && let Some(context) = &card.context
                     {
-                        *toggle = Some(key(card));
+                        context_line(ui, &palette, context, one_on_one);
+                        ui.add_space(8.0);
                     }
-                    ui.add_space(6.0);
-                }
-                if card.kind == CardKind::Channel {
-                    let shown: HashSet<&str> =
-                        card.messages[first..].iter().map(|m| m.id.as_str()).collect();
-                    for thread in &card.threads {
-                        thread_rows(ui, &palette, thread, &shown, me, now);
-                    }
-                } else {
-                    for message in &card.messages[first..] {
-                        message_row(ui, &palette, message, me, now);
-                    }
-                }
-                ui.add_space(6.0);
-                let snooze = app.accounts.get(card.account).and_then(|a| a.snoozes.get(card.id()));
-                if card.can_react() && snooze.is_none() {
-                    reaction_row(ui, &palette, card, me, actions);
-                    ui.add_space(4.0);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                    if let Some(snooze) = snooze.filter(|_| app.unread_view.snoozed) {
-                        let back = widgets::pill(ui, &palette, Icon::Clock, "Unsnooze", false)
-                            .on_hover_text("Show this card in Unread again");
-                        widgets::on_click(
-                            &back,
-                            actions,
-                            Action::UnsnoozeCard {
-                                account: card.account,
-                                chat: chat_id(card).to_owned(),
-                            },
-                        );
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Back {}",
-                                crate::time::at_label(snooze.until, now)
-                            ))
-                            .font(theme::regular(12.0))
-                            .color(palette.dim),
-                        );
-                    } else if !read {
-                        let hint = if card.kind == CardKind::Channel {
-                            "Clear this channel on this computer. Teams keeps no read state for channels."
+                    if card.messages.is_empty() {
+                        let text = if card.kind == CardKind::Channel {
+                            "New posts"
                         } else {
-                            "Mark this chat as read"
+                            "Marked as unread"
                         };
-                        let mark = widgets::pill(ui, &palette, Icon::Check, "Mark read", false)
-                            .on_hover_text(hint);
-                        widgets::on_click(
-                            &mark,
-                            actions,
-                            Action::MarkUnreadCardRead {
-                                account: card.account,
-                                chat: chat_id(card).to_owned(),
-                            },
+                        ui.label(
+                            egui::RichText::new(text)
+                                .font(theme::regular(13.0))
+                                .color(palette.dim),
                         );
-                        if let Some(root) = card.reply_root() {
-                            let button = widgets::pill(ui, &palette, Icon::Reply, "Reply", false)
-                                .on_hover_text("Reply here without opening the chat (R)");
-                            if button.clicked() {
-                                *reply = Some(ReplyBox {
-                                    account: card.account,
-                                    conversation: card.conversation.clone(),
-                                    root,
-                                    text: String::new(),
-                                    focus: true,
-                                });
-                            }
-                        }
-                        snooze_button(ui, &palette, card, actions);
                     }
-                    let hint = if card.kind == CardKind::Channel {
-                        "Open the channel"
+                    if hidden > 0 {
+                        let label = if expanded {
+                            "Show fewer".to_owned()
+                        } else {
+                            format!("{hidden} more")
+                        };
+                        let (hint, icon) = if expanded {
+                            ("Show only the newest messages", Icon::ChevronUp)
+                        } else {
+                            ("Show the earlier unread messages", Icon::ChevronDown)
+                        };
+                        if widgets::pill(ui, &palette, icon, &label, false)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            *toggle = Some(key(card));
+                        }
+                        ui.add_space(8.0);
+                    }
+                    if card.kind == CardKind::Channel {
+                        let shown: HashSet<&str> = card.messages[first..]
+                            .iter()
+                            .map(|m| m.id.as_str())
+                            .collect();
+                        for thread in &card.threads {
+                            thread_rows(ui, &palette, thread, &shown, me, now);
+                        }
                     } else {
-                        "Open the chat"
-                    };
-                    let open = widgets::pill(ui, &palette, Icon::Chat, "Open", true)
-                        .on_hover_text(hint);
-                    if open.clicked() {
-                        actions.extend(open_actions(card, active));
+                        let list: Vec<&crate::model::Message> =
+                            card.messages[first..].iter().collect();
+                        message_rows(ui, &palette, &list, me, now, one_on_one);
                     }
                 });
-                if let Some(open) = reply.as_mut().filter(|r| {
-                    r.account == card.account && r.conversation == card.conversation
-                }) {
+                ui.add_space(4.0);
+                let snooze = app
+                    .accounts
+                    .get(card.account)
+                    .and_then(|a| a.snoozes.get(card.id()));
+                action_row(
+                    ui,
+                    &palette,
+                    card,
+                    me,
+                    snooze,
+                    app.unread_view.snoozed,
+                    read,
+                    active,
+                    now,
+                    actions,
+                    reply,
+                );
+                if let Some(open) = reply
+                    .as_mut()
+                    .filter(|r| r.account == card.account && r.conversation == card.conversation)
+                {
                     ui.add_space(6.0);
                     if reply_box(ui, &palette, card, open, actions) {
                         *reply = None;
@@ -1007,6 +982,123 @@ fn draw_card(
     })
     .response
     .rect
+}
+
+/// Side of an action button.
+const ACTION_SIZE: f32 = 28.0;
+
+/// An icon button of the card's action row. Its tooltip and its accessible
+/// label say what it does.
+fn action_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    icon: Icon,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    let response = widgets::icon_button_sized(
+        ui,
+        palette,
+        icon,
+        tooltip,
+        ACTION_SIZE,
+        16.0,
+        palette.secondary,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response
+}
+
+/// The card's one row of buttons, right-aligned: the quick reactions, Reply,
+/// Snooze, Mark read and Open. A snoozed card offers Unsnooze instead.
+#[allow(clippy::too_many_arguments)]
+fn action_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    card: &Card,
+    me: &str,
+    snooze: Option<&crate::unread::Snooze>,
+    snoozed_mode: bool,
+    read: bool,
+    active: usize,
+    now: crate::model::Millis,
+    actions: &mut Vec<Action>,
+    reply: &mut Option<ReplyBox>,
+) {
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        vec2(width, ACTION_SIZE),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+            // Added right to left: Open is the rightmost.
+            let hint = if card.kind == CardKind::Channel {
+                "Open the channel"
+            } else {
+                "Open the chat"
+            };
+            if action_button(ui, palette, Icon::ExternalLink, "Open", hint).clicked() {
+                actions.extend(open_actions(card, active));
+            }
+            if let Some(snooze) = snooze.filter(|_| snoozed_mode) {
+                let back = widgets::pill(ui, palette, Icon::Clock, "Unsnooze", false)
+                    .on_hover_text("Show this card in Unread again");
+                widgets::on_click(
+                    &back,
+                    actions,
+                    Action::UnsnoozeCard {
+                        account: card.account,
+                        chat: chat_id(card).to_owned(),
+                    },
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Back {}",
+                        crate::time::at_label(snooze.until, now)
+                    ))
+                    .font(theme::regular(12.0))
+                    .color(palette.dim),
+                );
+            } else if !read {
+                let hint = if card.kind == CardKind::Channel {
+                    "Clear this channel on this computer. Teams keeps no read state for channels."
+                } else {
+                    "Mark this chat as read"
+                };
+                let mark = action_button(ui, palette, Icon::Check, "Mark read", hint);
+                widgets::on_click(
+                    &mark,
+                    actions,
+                    Action::MarkUnreadCardRead {
+                        account: card.account,
+                        chat: chat_id(card).to_owned(),
+                    },
+                );
+                snooze_button(ui, palette, card, actions);
+                if let Some(root) = card.reply_root() {
+                    let button = action_button(
+                        ui,
+                        palette,
+                        Icon::Reply,
+                        "Reply",
+                        "Reply here without opening the chat (R)",
+                    );
+                    if button.clicked() {
+                        *reply = Some(ReplyBox {
+                            account: card.account,
+                            conversation: card.conversation.clone(),
+                            root,
+                            text: String::new(),
+                            focus: true,
+                        });
+                    }
+                }
+            }
+            if card.can_react() && snooze.is_none() {
+                reaction_buttons(ui, palette, card, me, actions);
+            }
+        },
+    );
 }
 
 /// Scrolls the main pane to `card` when the sidebar asked for it.
@@ -1030,7 +1122,8 @@ fn open_actions(card: &Card, active: usize) -> Vec<Action> {
 
 /// The first quick reactions on the card's newest message, the same ones and
 /// order as the message hover bar. Reacting does not mark the chat read.
-fn reaction_row(
+/// Called in a right-to-left row, so they are added last to first.
+fn reaction_buttons(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     card: &Card,
@@ -1040,29 +1133,41 @@ fn reaction_row(
     let Some(newest) = card.newest_message() else {
         return;
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (index, emoji) in QUICK_REACTIONS[..BAR_REACTIONS].iter().copied().enumerate() {
-            let on = newest
-                .reactions
-                .iter()
-                .any(|r| r.emoji == emoji && r.users.iter().any(|u| u == me));
-            let response =
-                widgets::emoji_button(ui, palette, emoji, vec2(32.0, 28.0), 18.0, palette.text, on)
-                    .on_hover_text(QUICK_REACTION_NAMES[index]);
-            if response.clicked() {
-                actions.push(Action::ForAccount(
-                    card.account,
-                    Box::new(Action::React {
-                        conversation: card.conversation.clone(),
-                        message: newest.id.clone(),
-                        emoji: emoji.to_owned(),
-                        on: !on,
-                    }),
-                ));
-            }
+    for (index, emoji) in QUICK_REACTIONS[..BAR_REACTIONS]
+        .iter()
+        .copied()
+        .enumerate()
+        .rev()
+    {
+        let on = newest
+            .reactions
+            .iter()
+            .any(|r| r.emoji == emoji && r.users.iter().any(|u| u == me));
+        let response = widgets::emoji_button(
+            ui,
+            palette,
+            emoji,
+            vec2(ACTION_SIZE, ACTION_SIZE),
+            18.0,
+            palette.text,
+            on,
+        )
+        .on_hover_text(QUICK_REACTION_NAMES[index]);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, QUICK_REACTION_NAMES[index])
+        });
+        if response.clicked() {
+            actions.push(Action::ForAccount(
+                card.account,
+                Box::new(Action::React {
+                    conversation: card.conversation.clone(),
+                    message: newest.id.clone(),
+                    emoji: emoji.to_owned(),
+                    on: !on,
+                }),
+            ));
         }
-    });
+    }
 }
 
 /// The popup id of a card's Snooze menu (Z opens it).
@@ -1077,8 +1182,13 @@ fn snooze_button(
     card: &Card,
     actions: &mut Vec<Action>,
 ) {
-    let button = widgets::pill(ui, palette, Icon::Clock, "Snooze", false)
-        .on_hover_text("Hide this card until later (Z)");
+    let button = action_button(
+        ui,
+        palette,
+        Icon::Clock,
+        "Snooze",
+        "Hide this card until later (Z)",
+    );
     egui::Popup::menu(&button)
         .id(snooze_menu_id(card))
         .show(|ui| {
@@ -1168,12 +1278,7 @@ fn thread_rows(
         return;
     }
     if !thread.root_new {
-        let text = tidy(&thread.root.body.to_plain());
-        let text = if text.is_empty() {
-            "Attachment or card".to_owned()
-        } else {
-            text
-        };
+        let text = tidy(&logic::summarize(&thread.root).headline());
         ui.add(
             egui::Label::new(
                 egui::RichText::new(format!("{}: {text}", thread.root.author))
@@ -1182,37 +1287,320 @@ fn thread_rows(
             )
             .truncate(),
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
-    for message in new {
-        if message.id == thread.root.id {
-            message_row(ui, palette, message, me, now);
+    let (posts, replies): (Vec<_>, Vec<_>) = new.into_iter().partition(|m| m.id == thread.root.id);
+    message_rows(ui, palette, &posts, me, now, false);
+    if !replies.is_empty() {
+        // Replies sit under their post.
+        ui.horizontal_top(|ui| {
+            ui.add_space(10.0);
+            ui.vertical(|ui| message_rows(ui, palette, &replies, me, now, false));
+        });
+    }
+    ui.add_space(8.0);
+}
+
+/// Width of the time column in a 1:1 card.
+const TIME_COLUMN: f32 = 44.0;
+/// Gap between messages of one run, and between runs (the chat view's).
+const RUN_GAP: f32 = 2.0;
+const SENDER_GAP: f32 = 10.0;
+
+/// The dimmed line above a chat card's unread messages: what came just
+/// before, from the cache.
+fn context_line(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    message: &crate::model::Message,
+    one_on_one: bool,
+) {
+    let text = tidy(&logic::summarize(message).headline());
+    let line = if one_on_one {
+        text
+    } else {
+        format!("{}: {text}", message.author)
+    };
+    ui.horizontal(|ui| {
+        if one_on_one {
+            ui.add_space(TIME_COLUMN + 8.0);
+        }
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(line)
+                    .font(theme::regular(12.0))
+                    .color(palette.dim),
+            )
+            .truncate(),
+        );
+    });
+}
+
+/// The unread messages, one sender run under one header. In a 1:1 card the
+/// title is the person, so a small time column replaces the sender.
+fn message_rows(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    messages: &[&crate::model::Message],
+    me: &str,
+    now: crate::model::Millis,
+    one_on_one: bool,
+) {
+    let bar_x = ui.max_rect().left() - 8.0;
+    let mut previous: Option<&crate::model::Message> = None;
+    for message in messages {
+        let continued = previous.is_some_and(|p| logic::same_run(p, message));
+        let flagged = message.mentions(me) || message.urgent || message.importance_high;
+        let tag = flag_tag(palette, message, me);
+        let (top, bottom);
+        if one_on_one {
+            if previous.is_some() {
+                ui.add_space(6.0);
+            }
+            let day = crate::time::day_key(message.created);
+            let new_day = previous.map_or(day != crate::time::day_key(now), |p| {
+                crate::time::day_key(p.created) != day
+            });
+            if new_day {
+                ui.label(
+                    egui::RichText::new(crate::time::day_label(message.created, now))
+                        .font(theme::regular(11.0))
+                        .color(palette.dim),
+                );
+                ui.add_space(2.0);
+            }
+            let row = ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (cell, response) =
+                    ui.allocate_exact_size(vec2(TIME_COLUMN, 18.0), Sense::hover());
+                ui.painter().text(
+                    cell.left_top() + vec2(0.0, 1.0),
+                    egui::Align2::LEFT_TOP,
+                    crate::time::clock(message.created),
+                    theme::regular(12.0),
+                    palette.dim,
+                );
+                response.on_hover_text(crate::time::full_label(message.created));
+                ui.vertical(|ui| {
+                    if let Some((text, color)) = tag {
+                        ui.label(
+                            egui::RichText::new(text)
+                                .font(theme::semibold(11.0))
+                                .color(color),
+                        );
+                    }
+                    message_body(ui, palette, message);
+                });
+            });
+            top = row.response.rect.top();
+            bottom = row.response.rect.bottom();
         } else {
-            // Replies sit under their post.
+            if continued {
+                ui.add_space(RUN_GAP);
+            } else {
+                if previous.is_some() {
+                    ui.add_space(SENDER_GAP);
+                }
+                sender_header(ui, palette, message, tag, now);
+            }
+            top = ui.cursor().top();
+            message_body(ui, palette, message);
+            bottom = ui.cursor().top();
+        }
+        if flagged {
+            // A thin bar at the card's left edge marks the message.
+            let bar =
+                egui::Rect::from_min_max(egui::pos2(bar_x, top), egui::pos2(bar_x + 2.0, bottom));
+            let color = if message.urgent {
+                palette.danger
+            } else if message.mentions(me) {
+                palette.accent
+            } else {
+                palette.warning
+            };
+            ui.painter()
+                .rect_filled(bar, egui::CornerRadius::same(1), color);
+        }
+        previous = Some(message);
+    }
+}
+
+/// The flag a message carries, with its color.
+fn flag_tag(
+    palette: &theme::Palette,
+    message: &crate::model::Message,
+    me: &str,
+) -> Option<(&'static str, egui::Color32)> {
+    if message.urgent {
+        Some(("Urgent", palette.danger))
+    } else if message.mentions(me) {
+        Some(("Mentions you", palette.accent))
+    } else if message.importance_high {
+        Some(("Important", palette.warning))
+    } else {
+        None
+    }
+}
+
+/// Sender, time and flag over a run of messages.
+fn sender_header(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    message: &crate::model::Message,
+    tag: Option<(&'static str, egui::Color32)>,
+    now: crate::model::Millis,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+        ui.label(
+            egui::RichText::new(&message.author)
+                .font(theme::semibold(13.0))
+                .color(palette.text),
+        );
+        ui.label(
+            egui::RichText::new(crate::time::at_label(message.created, now))
+                .font(theme::regular(12.0))
+                .color(palette.dim),
+        );
+        if let Some((text, color)) = tag {
+            ui.label(
+                egui::RichText::new(text)
+                    .font(theme::semibold(11.0))
+                    .color(color),
+            );
+        }
+    });
+    ui.add_space(2.0);
+}
+
+/// One message's words, then a short line for each attachment.
+fn message_body(ui: &mut egui::Ui, palette: &theme::Palette, message: &crate::model::Message) {
+    let summary = logic::summarize(message);
+    let text = tidy(&summary.text);
+    let has_text = !text.is_empty();
+    if has_text {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(text)
+                    .font(theme::regular(13.0))
+                    .color(palette.text),
+            )
+            .wrap(),
+        );
+    }
+    for item in &summary.items {
+        if has_text {
+            ui.add_space(3.0);
+        }
+        item_line(ui, palette, item);
+    }
+}
+
+/// An attachment as one short line: a file's type icon and name, a card's
+/// title and first line, an "Image" chip, or a plain "Attachment".
+fn item_line(ui: &mut egui::Ui, palette: &theme::Palette, item: &logic::Item) {
+    use logic::Item;
+    match item {
+        Item::File(name) => {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(widgets::file_icon(palette, name, 16.0));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(name)
+                            .font(theme::regular(13.0))
+                            .color(palette.secondary),
+                    )
+                    .truncate(),
+                );
+            });
+        }
+        Item::Card { title, line } => {
             ui.horizontal_top(|ui| {
-                ui.add_space(10.0);
-                ui.vertical(|ui| message_row(ui, palette, message, me, now));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(Icon::List.image(palette.dim, 16.0));
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tidy(title))
+                                .font(theme::semibold(13.0))
+                                .color(palette.text),
+                        )
+                        .truncate(),
+                    );
+                    if let Some(line) = line {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tidy(line))
+                                    .font(theme::regular(12.0))
+                                    .color(palette.dim),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+            });
+        }
+        Item::Image => {
+            egui::Frame::new()
+                .fill(palette.surface_hover)
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add(Icon::Image.image(palette.dim, 14.0));
+                        ui.label(
+                            egui::RichText::new("Image")
+                                .font(theme::regular(12.0))
+                                .color(palette.secondary),
+                        );
+                    });
+                });
+        }
+        Item::Forwarded | Item::Other => {
+            let (icon, label) = if *item == Item::Forwarded {
+                (Icon::Reply, "Forwarded message")
+            } else {
+                (Icon::Paperclip, "Attachment")
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(icon.image(palette.dim, 14.0));
+                ui.label(
+                    egui::RichText::new(label)
+                        .font(theme::regular(13.0))
+                        .color(palette.dim),
+                );
             });
         }
     }
 }
 
-/// Type icon, title, account mark, how many are new and when.
+/// Avatar or kind icon, title, account mark, how many are new and when.
+/// Clicking the row opens the conversation (whether it did).
 fn card_header(
     ui: &mut egui::Ui,
-    palette: &theme::Palette,
+    app: &App,
     card: &Card,
     look: Option<&crate::account_look::Look>,
     now: crate::model::Millis,
-) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let icon = egui::Rect::from_center_size(
-        egui::pos2(row.left() + 9.0, row.center().y),
-        egui::Vec2::splat(18.0),
-    );
-    kind_icon(card.kind)
-        .image(palette.dim, 18.0)
-        .paint_at(ui, icon);
+) -> bool {
+    let palette = &app.palette;
+    let (row, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), HEADER_AVATAR), Sense::click());
+    let hint = if card.kind == CardKind::Channel {
+        "Open the channel"
+    } else {
+        "Open the chat"
+    };
+    let response = response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open"));
+    let avatar_rect = egui::Rect::from_min_size(row.min, egui::Vec2::splat(HEADER_AVATAR));
+    let mut clicked = response.clicked();
+    clicked |= card_avatar(ui, app, card, avatar_rect);
     let count = if card.messages.is_empty() {
         String::new()
     } else {
@@ -1231,7 +1619,7 @@ fn card_header(
         palette.dim,
         row.width() / 2.0,
     );
-    let mut left = icon.right() + 8.0;
+    let mut left = avatar_rect.right() + 10.0;
     let right_edge = row.right() - right.size().x;
     let mark = look.map(|_| 14.0 + 8.0).unwrap_or(0.0);
     let title = widgets::elided(
@@ -1258,82 +1646,59 @@ fn card_header(
         ui.painter()
             .galley(egui::pos2(right_edge, y), right, palette.dim);
     }
+    clicked
 }
 
-/// One unread message: sender, time and flags, then its text.
-fn message_row(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    message: &crate::model::Message,
-    me: &str,
-    now: crate::model::Millis,
-) {
-    let flagged = message.mentions(me) || message.urgent || message.importance_high;
-    let top = ui.cursor().top();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(
-            egui::RichText::new(&message.author)
-                .font(theme::semibold(13.0))
-                .color(palette.text),
-        );
-        ui.label(
-            egui::RichText::new(crate::time::at_label(message.created, now))
-                .font(theme::regular(12.0))
-                .color(palette.dim),
-        );
-        let tag = if message.urgent {
-            Some(("Urgent", palette.danger))
-        } else if message.mentions(me) {
-            Some(("Mentions you", palette.accent))
-        } else if message.importance_high {
-            Some(("Important", palette.warning))
-        } else {
-            None
-        };
-        if let Some((text, color)) = tag {
-            ui.label(
-                egui::RichText::new(text)
-                    .font(theme::semibold(11.0))
-                    .color(color),
-            );
+/// Side of the avatar or icon tile in a card's header.
+const HEADER_AVATAR: f32 = 32.0;
+
+/// The header's picture, drawn like the chat list's: a 1:1 chat's person
+/// (photo or initials), a group's initials, or an icon tile for a meeting
+/// or channel. Whether the avatar was clicked.
+fn card_avatar(ui: &mut egui::Ui, app: &App, card: &Card, rect: egui::Rect) -> bool {
+    let palette = &app.palette;
+    let chat = match (&card.conversation, card.kind) {
+        (ConversationId::Chat(id), CardKind::Chat(_)) => app
+            .accounts
+            .get(card.account)
+            .and_then(|a| a.chats.iter().find(|c| &c.id == id)),
+        _ => None,
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    match card.kind {
+        CardKind::Chat(ChatKind::OneOnOne) => {
+            let me = app.accounts.get(card.account).map_or("", |a| a.me());
+            let peer = chat.and_then(|c| c.face(me));
+            let user = peer.map(|p| p.user_id.as_str());
+            let name = peer.map_or(card.title.as_str(), |p| p.display_name.as_str());
+            if card.account != app.active {
+                widgets::avatar_in(
+                    &mut child,
+                    app,
+                    card.account,
+                    user,
+                    name,
+                    HEADER_AVATAR,
+                    true,
+                )
+            } else {
+                widgets::avatar(&mut child, app, user, name, HEADER_AVATAR, true)
+            }
+            .clicked()
         }
-    });
-    let text = tidy(&message.body.to_plain());
-    if text.is_empty() {
-        ui.label(
-            egui::RichText::new("Attachment or card")
-                .font(theme::regular(13.0))
-                .color(palette.dim),
-        );
-    } else {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(text)
-                    .font(theme::regular(13.0))
-                    .color(palette.text),
-            )
-            .wrap(),
-        );
+        CardKind::Chat(ChatKind::Group) => {
+            widgets::avatar(&mut child, app, None, &card.title, HEADER_AVATAR, false).clicked()
+        }
+        CardKind::Chat(ChatKind::Meeting) | CardKind::Channel => {
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::same(10), palette.surface_active);
+            kind_icon(card.kind).image(palette.accent, 18.0).paint_at(
+                ui,
+                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0)),
+            );
+            false
+        }
     }
-    if flagged {
-        // A thin bar at the card's left edge marks the message.
-        let left = ui.max_rect().left() - 8.0;
-        let bar = egui::Rect::from_min_max(
-            egui::pos2(left, top),
-            egui::pos2(left + 2.0, ui.cursor().top()),
-        );
-        let color = if message.urgent {
-            palette.danger
-        } else if message.mentions(me) {
-            palette.accent
-        } else {
-            palette.warning
-        };
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(1), color);
-    }
-    ui.add_space(8.0);
 }
 
 /// Keys of the Unread section: J and K move the selection, Space marks the

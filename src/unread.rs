@@ -198,6 +198,9 @@ pub struct Card {
     /// A channel's unread threads, oldest first (empty for a chat, or when
     /// the cache holds none of the named posts).
     pub threads: Vec<Thread>,
+    /// A chat's cached message just before the first unread one (dimmed
+    /// context; `None` when the cache lacks it).
+    pub context: Option<Message>,
 }
 
 impl Card {
@@ -238,6 +241,7 @@ impl Card {
             newest,
             messages,
             threads,
+            context: None,
         }
     }
 
@@ -271,8 +275,154 @@ impl Card {
             newest,
             messages,
             threads: Vec::new(),
+            context: None,
         })
     }
+}
+
+/// A card's messages from one sender within this long share one header.
+pub const RUN_GAP_MS: Millis = 5 * 60_000;
+
+/// Whether `message` continues `previous`'s run: the same sender, not more
+/// than `RUN_GAP_MS` later.
+pub fn same_run(previous: &Message, message: &Message) -> bool {
+    let same_sender = match (&previous.author_id, &message.author_id) {
+        (Some(a), Some(b)) => a == b,
+        _ => previous.author == message.author,
+    };
+    same_sender && (message.created - previous.created).abs() <= RUN_GAP_MS
+}
+
+/// What a message carries besides its text, as one short line each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    /// A shared file, by name.
+    File(String),
+    /// An Adaptive Card: its title and the first line after it.
+    Card { title: String, line: Option<String> },
+    /// An inline image.
+    Image,
+    /// A forwarded message with no words of its own.
+    Forwarded,
+    /// Anything else Chaat only knows is attached.
+    Other,
+}
+
+impl Item {
+    /// The words for this item, for one-line contexts and tooltips.
+    pub fn label(&self) -> String {
+        match self {
+            Item::File(name) => name.clone(),
+            Item::Card { title, .. } => title.clone(),
+            Item::Image => "Image".to_owned(),
+            Item::Forwarded => "Forwarded message".to_owned(),
+            Item::Other => "Attachment".to_owned(),
+        }
+    }
+}
+
+/// A message's text and its attachments, for the Unread cards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The plain text without inline images (may be empty).
+    pub text: String,
+    pub items: Vec<Item>,
+}
+
+impl Summary {
+    /// The first thing worth showing in one line: the text, else the first
+    /// item.
+    pub fn headline(&self) -> String {
+        let text = self.text.trim();
+        if !text.is_empty() {
+            return text.to_owned();
+        }
+        self.items.first().map(Item::label).unwrap_or_default()
+    }
+}
+
+/// The texts of a card, depth first.
+fn card_texts(elements: &[crate::cards::Element], out: &mut Vec<String>) {
+    use crate::cards::Element;
+    for element in elements {
+        match element {
+            Element::Text { text, .. } => out.push(text.clone()),
+            Element::Facts(facts) => {
+                out.extend(facts.iter().map(|(t, v)| format!("{t}: {v}")));
+            }
+            Element::Container(inner) => card_texts(inner, out),
+            Element::Columns(columns) => columns.iter().for_each(|c| card_texts(c, out)),
+            _ => {}
+        }
+    }
+}
+
+/// Summarizes one message: its words, then a short item per attachment or
+/// inline image. A message with neither gets a generic "Attachment".
+pub fn summarize(message: &Message) -> Summary {
+    use crate::html::Block;
+    use crate::model::AttachmentKind;
+    let mut image = false;
+    let blocks: Vec<Block> = message
+        .body
+        .blocks
+        .iter()
+        .filter(|block| {
+            let is_image = matches!(block, Block::Image { .. });
+            image |= is_image;
+            !is_image
+        })
+        .cloned()
+        .collect();
+    let text = crate::html::RichText { blocks }
+        .to_plain()
+        .trim()
+        .to_owned();
+    let mut items = Vec::new();
+    if image {
+        items.push(Item::Image);
+    }
+    for attachment in &message.attachments {
+        match &attachment.kind {
+            AttachmentKind::File => items.push(Item::File(
+                attachment
+                    .name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| "File".to_owned()),
+            )),
+            AttachmentKind::Card => {
+                let parsed = attachment.content.as_deref().and_then(crate::cards::parse);
+                let mut texts = Vec::new();
+                if let Some(card) = &parsed {
+                    card_texts(&card.body, &mut texts);
+                }
+                let mut texts = texts
+                    .into_iter()
+                    .map(|t| t.trim().to_owned())
+                    .filter(|t| !t.is_empty());
+                match texts.next() {
+                    Some(title) => items.push(Item::Card {
+                        title,
+                        line: texts
+                            .next()
+                            .and_then(|t| t.lines().next().map(str::to_owned)),
+                    }),
+                    None => items.push(Item::Other),
+                }
+            }
+            AttachmentKind::Quote { .. } => {}
+            AttachmentKind::Other => items.push(Item::Other),
+        }
+    }
+    if text.is_empty() && items.is_empty() {
+        items.push(if message.forwarded.is_some() {
+            Item::Forwarded
+        } else {
+            Item::Other
+        });
+    }
+    Summary { text, items }
 }
 
 const HOUR_MS: i64 = 3_600_000;
@@ -527,6 +677,7 @@ mod tests {
             newest,
             messages: Vec::new(),
             threads: Vec::new(),
+            context: None,
         }
     }
 
@@ -810,6 +961,78 @@ mod tests {
         ));
         assert_eq!(list.len(), POST_LIMIT);
         assert_eq!(list[0].message, "5", "the oldest were dropped");
+    }
+
+    fn said(author: &str, created: Millis, text: &str) -> Message {
+        Message {
+            id: format!("{author}{created}"),
+            author: author.into(),
+            author_id: Some(author.into()),
+            created,
+            body: RichText::plain(text),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_run_breaks_on_sender_or_a_long_pause() {
+        let a = said("ada", 1_000, "x");
+        assert!(same_run(&a, &said("ada", 1_000 + RUN_GAP_MS, "y")));
+        assert!(!same_run(&a, &said("ada", 1_001 + RUN_GAP_MS, "y")));
+        assert!(!same_run(&a, &said("grace", 2_000, "y")));
+    }
+
+    #[test]
+    fn summaries_name_files_cards_images_and_the_rest() {
+        use crate::model::{Attachment, AttachmentKind};
+        let attach = |kind, name: Option<&str>, content: Option<&str>| Attachment {
+            id: "a".into(),
+            kind,
+            name: name.map(str::to_owned),
+            content_type: None,
+            url: None,
+            content: content.map(str::to_owned),
+        };
+        let mut m = said("ada", 1, "see this");
+        m.attachments
+            .push(attach(AttachmentKind::File, Some("Plan.xlsx"), None));
+        let s = summarize(&m);
+        assert_eq!(s.text, "see this");
+        assert_eq!(s.items, [Item::File("Plan.xlsx".into())]);
+
+        let mut card = said("bot", 1, "");
+        card.attachments.push(attach(
+            AttachmentKind::Card,
+            None,
+            Some(
+                r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Build failed"},{"type":"TextBlock","text":"main\nline two"}]}"#,
+            ),
+        ));
+        let s = summarize(&card);
+        assert_eq!(s.text, "");
+        assert_eq!(
+            s.items,
+            [Item::Card {
+                title: "Build failed".into(),
+                line: Some("main".into())
+            }]
+        );
+        assert_eq!(s.headline(), "Build failed");
+
+        let mut pic = said("ada", 1, "");
+        pic.body.blocks.push(crate::html::Block::Image {
+            src: "x".into(),
+            alt: None,
+            width: None,
+            height: None,
+        });
+        assert_eq!(summarize(&pic).items, [Item::Image]);
+        assert_eq!(summarize(&pic).text, "");
+        assert_eq!(summarize(&said("ada", 1, "")).items, [Item::Other]);
+        let mut odd = said("ada", 1, "hi");
+        odd.attachments
+            .push(attach(AttachmentKind::Card, None, Some("not json")));
+        assert_eq!(summarize(&odd).items, [Item::Other]);
     }
 
     #[test]

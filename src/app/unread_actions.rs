@@ -180,7 +180,16 @@ impl App {
                     app.refresh_unread();
                 }
             }
-            None => app.mark_chat_unread(undo.chat),
+            None => {
+                // Put the old read time back first: the card then shows its
+                // unread messages again, not just "Marked as unread".
+                if let Some(previous) = undo.last_read
+                    && let Some(entry) = app.chats.iter_mut().find(|c| c.id == undo.chat)
+                {
+                    entry.last_read = previous;
+                }
+                app.mark_chat_unread(undo.chat);
+            }
         });
     }
 

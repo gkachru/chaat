@@ -2995,6 +2995,74 @@ fn unread_keys_select_mark_read_reply_and_undo() {
 }
 
 #[test]
+fn undoing_mark_read_brings_back_the_old_unread_messages() {
+    let (mut app, mut commands) = keys_app();
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    let messages_of = |app: &App| {
+        app.unread_cards()
+            .into_iter()
+            .find(|c| c.id() == "19:a")
+            .map(|c| c.messages.len())
+    };
+    assert_eq!(messages_of(&app), Some(1));
+    app.apply(
+        Action::MarkUnreadCardRead {
+            account: 0,
+            chat: "19:a".into(),
+        },
+        &ctx,
+    );
+    let read_at = app.chats.iter().find(|c| c.id == "19:a").unwrap().last_read;
+    assert_ne!(read_at, Some(50), "Mark read moves the read point");
+    let _ = sent(&mut commands);
+    app.apply(Action::UndoUnreadRead, &ctx);
+    let chat = app.chats.iter().find(|c| c.id == "19:a").unwrap();
+    assert_eq!(chat.last_read, Some(50), "the old read point is back");
+    assert!(chat.marked_unread);
+    assert_eq!(
+        messages_of(&app),
+        Some(1),
+        "the card has its messages again"
+    );
+    assert!(
+        account_commands(&mut commands)
+            .iter()
+            .any(|c| matches!(c, AccountCommand::MarkChatUnread(id) if id == "19:a"))
+    );
+}
+
+#[test]
+fn a_chat_card_keeps_the_cached_context_only_while_it_precedes_the_messages() {
+    let (mut app, mut commands) = keys_app();
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    let chat = ConversationId::Chat("19:a".into());
+    let context_of = |app: &App| {
+        app.unread_cards()
+            .into_iter()
+            .find(|c| c.id() == "19:a")
+            .and_then(|c| c.context)
+            .map(|m| m.id)
+    };
+    assert_eq!(context_of(&app), None);
+    app.handle(
+        AccountEvent::UnreadContext(vec![(chat.clone(), message("before", 40))]),
+        &ctx,
+    );
+    assert_eq!(context_of(&app).as_deref(), Some("before"));
+    app.handle(
+        AccountEvent::UnreadContext(vec![(chat, message("after", 70))]),
+        &ctx,
+    );
+    assert_eq!(
+        context_of(&app),
+        None,
+        "a message after the first is no context"
+    );
+}
+
+#[test]
 fn unread_keys_do_nothing_elsewhere_or_while_typing() {
     use egui::Key;
     let (mut app, _commands) = keys_app();
