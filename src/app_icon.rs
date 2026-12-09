@@ -4,7 +4,7 @@
 //! status on the tray item.
 //!
 //! The state is plain data ([`AppIcon`]); the pictures are drawn here; the
-//! platform parts ([`taskbar`], [`dock`]) only hand them to the desktop.
+//! platform parts (`taskbar` on Windows, `dock` on Linux) only hand them to the desktop.
 
 use resvg::tiny_skia::{BlendMode, Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
