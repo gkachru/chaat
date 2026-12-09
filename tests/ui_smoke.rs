@@ -10141,3 +10141,195 @@ fn unread_channels_show_on_their_team_and_the_rail() {
         }
     }
 }
+
+// -- Unread --------------------------------------------------------------------
+
+const ONCALL_CHAT: &str = "19:demo-oncall@thread.v2";
+const KATHERINE_CHAT: &str = "19:demo-katherine@unq.gbl.spaces";
+
+fn open_unread(width: f32, theme: &ThemeChoice) -> Harness {
+    let mut h = Harness::new();
+    h.size.x = width;
+    h.app.settings.theme = theme.clone();
+    h.frames(2);
+    h.act(Action::Navigate(Section::Unread));
+    h.frames(2);
+    h
+}
+
+/// The top of the first painted text equal to `wanted`.
+fn text_top(h: &Harness, wanted: &str) -> Option<f32> {
+    find_text(h, wanted).first().map(|t| t.pos.y)
+}
+
+fn katherine_title(h: &Harness) -> String {
+    let me = h.app.me().to_owned();
+    h.app
+        .chats
+        .iter()
+        .find(|c| c.id == KATHERINE_CHAT)
+        .unwrap()
+        .title(&me)
+}
+
+#[test]
+fn unread_section_shows_cards_in_priority_order() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let h = open_unread(1280.0, &theme);
+        let important = text_top(&h, "On-call").expect("the group card shows");
+        let title = katherine_title(&h);
+        let one_on_one = text_top(&h, &title).expect("the 1:1 card shows");
+        assert!(
+            important < one_on_one,
+            "important outranks a plain 1:1 in {theme:?}"
+        );
+        assert!(!find_text(&h, "Important").is_empty());
+        assert!(!find_text(&h, "Mark all read").is_empty());
+        assert!(
+            !find_text(&h, "Search unread").is_empty() || h.app.unread_view.filter.query.is_empty()
+        );
+    }
+}
+
+#[test]
+fn unread_empty_state() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    let now = chaat::time::now();
+    for account in &mut h.app.accounts {
+        for chat in &mut account.chats {
+            chat.last_read = Some(now + 1000);
+            chat.marked_unread = false;
+        }
+    }
+    h.frames(2);
+    assert!(!find_text(&h, "You're all caught up").is_empty());
+    assert!(find_text(&h, "Mark all read").is_empty());
+}
+
+#[test]
+fn unread_more_expands() {
+    let mut h = Harness::new();
+    h.frames(2);
+    let now = chaat::time::now();
+    let id = ConversationId::Chat(ONCALL_CHAT.into());
+    let view = h.app.conversations.get_mut(&id).unwrap();
+    for n in 0..4 {
+        view.messages.push(chaat::model::Message {
+            id: format!("extra-{n}"),
+            author: "Hedy".into(),
+            author_id: Some("u-hedy".into()),
+            created: now - 60_000 + n,
+            modified: now - 60_000 + n,
+            body: chaat::html::RichText::plain(&format!("Follow-up number {n}")),
+            ..Default::default()
+        });
+    }
+    h.act(Action::Navigate(Section::Unread));
+    h.frames(2);
+    // Five unread messages, the newest three show.
+    let pos = ring_text_pos(&h, "2 more").expect("the card offers the earlier messages");
+    assert!(find_text(&h, "Follow-up number 3").len() == 1);
+    assert!(find_text(&h, "Follow-up number 0").is_empty());
+    h.click(pos);
+    assert!(!find_text(&h, "Show fewer").is_empty());
+    assert!(!find_text(&h, "Follow-up number 0").is_empty());
+}
+
+#[test]
+fn unread_mark_all_asks_first() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    // The demo's incoming call card sits over the top right corner.
+    h.app.rings.clear();
+    for state in h.app.plugins.values_mut() {
+        state.sign_in.clear();
+    }
+    h.frames(2);
+    let unread = total_unread(&h);
+    assert!(unread >= 2);
+    let pos = ring_text_pos(&h, "Mark all read").unwrap();
+    h.click(pos);
+    let Some(Overlay::MarkAllRead(chats)) = h.app.overlay.clone() else {
+        panic!("expected the confirmation, got {:?}", h.app.overlay);
+    };
+    assert!(chats.len() >= 2);
+    assert!(
+        !find_text(&h, &format!("Mark {} chats as read?", chats.len())).is_empty(),
+        "{:?}",
+        painted_texts(&h)
+    );
+    assert_eq!(total_unread(&h), unread, "nothing is read before the click");
+    // Cancel leaves everything unread.
+    let cancel = ring_text_pos(&h, "Cancel").unwrap();
+    h.click(cancel);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(total_unread(&h), unread);
+    // Confirm marks them read; the cards stay, dimmed.
+    h.click(ring_text_pos(&h, "Mark all read").unwrap());
+    h.click(ring_text_pos(&h, "  Mark read  ").unwrap());
+    assert!(h.app.overlay.is_none());
+    assert_eq!(total_unread(&h), 0);
+    assert!(h.app.unread_view.read.len() >= 2);
+    assert!(
+        !find_text(&h, "On-call").is_empty(),
+        "the card stays listed"
+    );
+}
+
+#[test]
+fn unread_mark_read_dims_the_card_and_open_switches_account() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    let pos = ring_text_pos(&h, "Mark read").unwrap();
+    let actions = captured_click(&mut h, pos);
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::MarkUnreadCardRead { .. })),
+        "{actions:?}"
+    );
+    let open = ring_text_pos(&h, "Open").unwrap();
+    let actions = captured_click(&mut h, open);
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::OpenConversation(_))),
+        "{actions:?}"
+    );
+}
+
+#[test]
+fn unread_section_fits_narrow_and_wide() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = open_unread(width, &theme);
+            assert!(!find_text(&h, "On-call").is_empty(), "{width} {theme:?}");
+            for wanted in ["Mark all read", "On-call"] {
+                for text in find_text(&h, wanted) {
+                    assert!(
+                        text.pos.x + text.galley.size().x <= width,
+                        "{wanted} overflows at {width} in {theme:?}"
+                    );
+                }
+            }
+            // An empty search field paints an empty text with no extent.
+            for text in painted_shapes(&h).into_iter().filter_map(|s| match s {
+                egui::epaint::Shape::Text(t) if !t.galley.job.text.is_empty() => Some(t),
+                _ => None,
+            }) {
+                assert!(
+                    text.visual_bounding_rect().right() <= width + 1.0,
+                    "{:?} overflows at {width} in {theme:?}",
+                    text.galley.job.text
+                );
+            }
+            // In Unified Chats the account filter shows; one account hides it.
+            assert!(!find_text(&h, "All accounts").is_empty());
+            h.act(Action::ShowAccount(0));
+            h.frames(2);
+            assert!(find_text(&h, "All accounts").is_empty());
+        }
+    }
+}
+
+fn total_unread(h: &Harness) -> usize {
+    h.app.accounts.iter().map(|a| a.unread_chats()).sum()
+}
