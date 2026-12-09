@@ -295,7 +295,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 response.context_menu(|ui| {
                     let mut local = Vec::new();
                     let pinned = app.settings.pinned_chats.contains(&chat.id);
-                    menu(ui, app, chat, me, unread, pinned, &mut local);
+                    let never = !app
+                        .settings
+                        .llm
+                        .may_summarize(acct.id.as_deref().unwrap_or_default(), &chat.id);
+                    menu(ui, app, chat, me, (unread, pinned, never), &mut local);
                     // Every copy gets the action, so read marks stay per account.
                     for a in local {
                         actions.push(for_account(active, j, a.clone()));
@@ -320,16 +324,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     app.actions.extend(actions);
 }
 
-/// The right-click menu of a chat row.
+/// The right-click menu of a chat row. `state` is whether the chat is
+/// unread, pinned, and on the "Never summarize" list.
 fn menu(
     ui: &mut egui::Ui,
     app: &App,
     chat: &Chat,
     me: &str,
-    unread: bool,
-    pinned: bool,
+    state: (bool, bool, bool),
     actions: &mut Vec<Action>,
 ) {
+    let (unread, pinned, never) = state;
     // A fixed width: a context menu offers the whole window as room.
     ui.set_width(240.0);
     let palette = &app.palette;
@@ -363,6 +368,14 @@ fn menu(
     let (icon, label) = widgets::mute_item_look(muted);
     if widgets::menu_item(ui, palette, icon, label) {
         actions.push(Action::MuteChat(chat.id.clone(), !muted));
+        ui.close();
+    }
+    let (icon, label) = widgets::summaries_item_look(never);
+    if widgets::menu_item(ui, palette, icon, label) {
+        actions.push(Action::NeverSummarize {
+            conversation: chat.id.clone(),
+            never: !never,
+        });
         ui.close();
     }
     if chat.kind == ChatKind::OneOnOne

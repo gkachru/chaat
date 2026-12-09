@@ -798,6 +798,16 @@ pub fn mute_item_look(muted: bool) -> (Icon, &'static str) {
     }
 }
 
+/// The icon and wording of the summaries entry of a chat's or channel's
+/// menu, by whether it is on the "Never summarize" list now.
+pub fn summaries_item_look(never: bool) -> (Icon, &'static str) {
+    if never {
+        (Icon::Eye, "Allow summaries")
+    } else {
+        (Icon::EyeOff, "Never summarize")
+    }
+}
+
 pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, text: &str) -> bool {
     let text_width = ui
         .painter()

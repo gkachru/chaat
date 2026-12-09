@@ -6,6 +6,7 @@
 //! window through the shell's [`Waker`], so an idle window draws nothing.
 
 mod agents;
+mod llm;
 mod setup;
 mod setup_export;
 mod worker;
@@ -111,6 +112,20 @@ pub enum ServiceCommand {
     /// Stores the relay's access key in the credential store, or removes it
     /// (`None`). Sent to the service backend; answered with `RelayKeySaved`.
     SaveRelayKey(Option<crate::realtime::RelayKey>),
+    /// Stores the local model server's API key, or removes it (`None`).
+    /// Answered with `LlmKeySaved`.
+    SaveLlmKey(Option<crate::llm::ApiKey>),
+    /// Asks the local model server at `base_url` for its models. Answered
+    /// with `LlmModels`.
+    LlmModels {
+        base_url: String,
+    },
+    /// Checks the connection to the local model server. Answered with
+    /// `LlmTested`.
+    TestLlm {
+        base_url: String,
+        model: String,
+    },
     /// Launch (or relaunch) one plugin of the plugin list. Replaces only the
     /// host with this id.
     StartPlugin {
@@ -396,6 +411,15 @@ pub enum ServiceEvent {
         set: bool,
         ok: bool,
     },
+    /// Whether `SaveLlmKey` worked; `set` says whether a key is now stored.
+    LlmKeySaved {
+        set: bool,
+        ok: bool,
+    },
+    /// The model server's models, or a fixed error text.
+    LlmModels(Result<Vec<String>, String>),
+    /// Whether the model server answered the test, or a fixed error text.
+    LlmTested(Result<(), String>),
     /// Something a plugin did, by the plugin's id.
     Plugin {
         id: String,

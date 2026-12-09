@@ -2,6 +2,7 @@
 //! overlays. Every view reads [`App`] and pushes actions.
 
 pub mod agents;
+pub mod ai;
 pub mod calendar;
 pub mod callbar;
 pub mod calls;

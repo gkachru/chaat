@@ -43,6 +43,7 @@ mod chat_events;
 pub mod chat_filter;
 mod events;
 mod history;
+pub mod llm;
 mod notify;
 use notify::NoticeItem;
 mod pins;
@@ -59,6 +60,7 @@ mod unread_actions;
 mod unread_channels;
 pub use calls::Docked;
 pub use history::HistoryLayout;
+pub use llm::LlmUi;
 pub use pins::message_link;
 pub use plugins::{ADD_START_LIMIT, PluginState, PluginSummary, PluginsView, SummaryLevel};
 pub use push::{PushPluginState, PushPluginView};
@@ -837,6 +839,8 @@ pub struct App {
     /// The relay access key being typed. Cleared once saved; never written
     /// to the settings file.
     pub form_relay_key: String,
+    /// Settings > AI: what the page shows beyond the saved settings.
+    pub llm_ui: LlmUi,
     pub form_status: String,
     /// How long the status message being typed lasts.
     pub status_expiry: crate::model::StatusExpiry,
@@ -959,6 +963,7 @@ impl App {
             form_tenant: settings.tenant.clone(),
             form_relay: settings.relay_url.clone().unwrap_or_default(),
             form_relay_key: String::new(),
+            llm_ui: LlmUi::new(&settings.llm),
             form_status: String::new(),
             status_expiry: Default::default(),
             form_out_of_office: Default::default(),
@@ -1755,6 +1760,9 @@ impl App {
             | ServiceEvent::SetupApplied { .. }
             | ServiceEvent::SetupExported(_)) => self.on_setup_event(event),
             ServiceEvent::RelayKeySaved { set, ok } => self.handle_relay_key_saved(set, ok),
+            ServiceEvent::LlmKeySaved { set, ok } => self.handle_llm_key_saved(set, ok),
+            ServiceEvent::LlmModels(result) => self.handle_llm_models(result),
+            ServiceEvent::LlmTested(result) => self.handle_llm_tested(result),
             ServiceEvent::Plugin {
                 id,
                 generation,
@@ -2007,6 +2015,21 @@ impl App {
             Action::SetCustomTitlebar(on) => self.apply_set_custom_titlebar(on, ctx),
             Action::SetRelay(url) => self.apply_set_relay(url),
             Action::SetRelayKey(key) => self.apply_set_relay_key(key),
+            Action::SetLlmProvider(provider) => self.set_llm_provider(provider),
+            Action::SaveLlmUrl(url) => self.save_llm_url(url),
+            Action::SetLlmModel(model) => self.set_llm_model(model),
+            Action::SetLlmParams {
+                temperature,
+                max_tokens,
+            } => self.set_llm_params(temperature, max_tokens),
+            Action::SetLlmAuto(on) => self.set_llm_auto(on),
+            Action::SetLlmKey(key) => self.set_llm_key(key),
+            Action::LoadLlmModels => self.load_llm_models(),
+            Action::TestLlm => self.test_llm(),
+            Action::NeverSummarize {
+                conversation,
+                never,
+            } => self.never_summarize(conversation, never),
             Action::LookUpNames(users) => self.apply_look_up_names(users),
             Action::RetryRelay => self.apply_retry_relay(),
             Action::TogglePerfOverlay => self.apply_toggle_perf_overlay(),

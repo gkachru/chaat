@@ -150,6 +150,86 @@ pub struct Settings {
     /// Chats pinned to the top of the chat list, by chat id. Kept on this
     /// device only: Graph has no pinned-chats API, so Teams never sees them.
     pub pinned_chats: BTreeSet<String>,
+    /// The local language model server for summaries (docs/llm.md).
+    pub llm: LlmSettings,
+}
+
+/// Which kind of local model server the address belongs to. Ollama and LM
+/// Studio fill in their usual address; Custom leaves it to the person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Provider {
+    #[default]
+    Ollama,
+    LmStudio,
+    Custom,
+}
+
+impl Provider {
+    pub const ALL: [Self; 3] = [Self::Ollama, Self::LmStudio, Self::Custom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// The address a preset fills in; none for Custom.
+    pub fn preset_url(self) -> Option<&'static str> {
+        match self {
+            Self::Ollama => Some("http://localhost:11434/v1"),
+            Self::LmStudio => Some("http://localhost:1234/v1"),
+            Self::Custom => None,
+        }
+    }
+}
+
+/// Settings > AI. The API key is in the credential store, never here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LlmSettings {
+    pub provider: Provider,
+    /// An OpenAI-compatible base URL whose host is this computer
+    /// (`llm::check_address`).
+    pub base_url: String,
+    pub model: String,
+    pub temperature: f32,
+    /// The longest answer, in tokens.
+    pub max_tokens: u32,
+    /// Summarize unread conversations without a click. Off unless the
+    /// person turns it on, and only once a model is set.
+    pub auto_summaries: bool,
+    /// Whether the server's API key is in the credential store.
+    pub key_set: bool,
+    /// Chats and channels never summarized, by account (`oid.tid`), as
+    /// chat IDs and channel thread IDs.
+    pub never_summarize: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Default for LlmSettings {
+    fn default() -> Self {
+        Self {
+            provider: Provider::Ollama,
+            base_url: Provider::Ollama.preset_url().unwrap_or_default().into(),
+            model: String::new(),
+            temperature: 0.2,
+            max_tokens: 400,
+            auto_summaries: false,
+            key_set: false,
+            never_summarize: BTreeMap::new(),
+        }
+    }
+}
+
+impl LlmSettings {
+    /// Whether this conversation of the account may be summarized.
+    pub fn may_summarize(&self, account: &str, conversation: &str) -> bool {
+        !self
+            .never_summarize
+            .get(account)
+            .is_some_and(|list| list.contains(conversation))
+    }
 }
 
 /// How calls and meetings open (docs/calling.md).
@@ -268,6 +348,7 @@ impl Default for Settings {
             org_label: None,
             agent_access: BTreeMap::new(),
             pinned_chats: BTreeSet::new(),
+            llm: LlmSettings::default(),
         }
     }
 }
@@ -542,6 +623,45 @@ mod tests {
         {
             assert_eq!(Settings::load(&path), settings);
         }
+    }
+
+    #[test]
+    fn llm_settings_round_trip_and_old_files_get_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"zoom": 1.5}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.llm, LlmSettings::default());
+        assert_eq!(old.llm.base_url, "http://localhost:11434/v1");
+        assert!(!old.llm.auto_summaries && !old.llm.key_set);
+        assert_eq!((old.llm.temperature, old.llm.max_tokens), (0.2, 400));
+
+        let mut settings = Settings {
+            plugins_migrated: true,
+            ..Default::default()
+        };
+        settings.llm.provider = Provider::Custom;
+        settings.llm.base_url = "http://localhost:8080/v1".into();
+        settings.llm.model = "qwen".into();
+        settings.llm.auto_summaries = true;
+        settings
+            .llm
+            .never_summarize
+            .entry("o.t".into())
+            .or_default()
+            .insert("19:a@thread.v2".into());
+        settings.save(&path).unwrap();
+        if std::env::var("CHAAT_CLIENT_ID").ok().is_none()
+            && std::env::var("CHAAT_TENANT").ok().is_none()
+        {
+            assert_eq!(Settings::load(&path), settings);
+        }
+        assert!(!settings.llm.may_summarize("o.t", "19:a@thread.v2"));
+        assert!(settings.llm.may_summarize("o.t", "19:b@thread.v2"));
+        assert!(settings.llm.may_summarize("p.t", "19:a@thread.v2"));
+        // Unknown fields inside the block are ignored.
+        std::fs::write(&path, r#"{"llm": {"model": "m", "future": 1}}"#).unwrap();
+        assert_eq!(Settings::load(&path).llm.model, "m");
     }
 
     #[test]

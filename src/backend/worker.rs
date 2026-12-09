@@ -330,6 +330,39 @@ impl Worker {
                     });
                 });
             }
+            ServiceCommand::SaveLlmKey(key) => {
+                let secrets = Arc::clone(&self.secrets);
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let set = key.is_some();
+                    let ok = super::llm::save_key(secrets.as_ref(), key);
+                    out.send(ServiceEvent::LlmKeySaved { set, ok });
+                });
+            }
+            ServiceCommand::LlmModels { base_url } => {
+                let secrets = Arc::clone(&self.secrets);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let result =
+                        super::llm::models(&secrets, &base_url, &crate::llm::system_resolver())
+                            .await;
+                    out.send(ServiceEvent::LlmModels(result));
+                });
+            }
+            ServiceCommand::TestLlm { base_url, model } => {
+                let secrets = Arc::clone(&self.secrets);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let result = super::llm::test(
+                        &secrets,
+                        &base_url,
+                        &model,
+                        &crate::llm::system_resolver(),
+                    )
+                    .await;
+                    out.send(ServiceEvent::LlmTested(result));
+                });
+            }
             ServiceCommand::StartPlugin {
                 id,
                 path,

@@ -21,6 +21,9 @@ It does not request `Files.ReadWrite` or create a OneDrive sharing link.
 
 Hide, unhide, mark as unread, pinned messages, status expiry and join by meeting ID add no scope: each call uses one of the permissions in the table below. Pinned chats make no Graph call at all: they are kept in the settings file on this device.
 
+The local language model settings (Settings › AI, [llm.md](llm.md)) need no
+Graph scope and make no Graph call.
+
 Call alerts need no Chaat permission. A call-alerts plugin is a separate
 program with its own sign-in and consent; Chaat never shares tokens with it
 ([calling.md](calling.md#call-alerts-plugin)).

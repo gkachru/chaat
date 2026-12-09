@@ -38,6 +38,7 @@ fn icon(page: SettingsPage) -> Icon {
         SettingsPage::Calls => Icon::Phone,
         SettingsPage::Notifications => Icon::Bell,
         SettingsPage::Push => Icon::Refresh,
+        SettingsPage::Ai => Icon::Zap,
         SettingsPage::Shortcuts => Icon::Keyboard,
         SettingsPage::Plugins => Icon::Puzzle,
         SettingsPage::Advanced => Icon::Lock,
@@ -247,6 +248,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                                 SettingsPage::Appearance => appearance(app, ui, &mut actions),
                                 SettingsPage::Calls => calls(app, ui, &mut actions),
                                 SettingsPage::Push => push(app, ui, &mut actions),
+                                SettingsPage::Ai => super::ai::page(app, ui, &mut actions),
                                 SettingsPage::Shortcuts => shortcuts(app, ui),
                                 SettingsPage::Plugins => {
                                     super::plugins::page(app, ui, &mut actions)

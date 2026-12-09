@@ -30,6 +30,9 @@ pub trait SecretStore: Send + Sync {
 /// The push relay's access key (docs/realtime.md). One for all accounts.
 pub const RELAY_KEY: &str = "relay-key";
 
+/// The optional API key of the local model server (docs/llm.md).
+pub const LLM_KEY: &str = "llm-key";
+
 /// The refresh token's key for one account.
 pub fn refresh_key(account: &str) -> String {
     format!("refresh-token:{account}")

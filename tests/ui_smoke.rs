@@ -11468,3 +11468,77 @@ fn card_text_shows_bold_lists_and_links_and_a_link_opens_in_both_themes_and_widt
         }
     }
 }
+
+#[test]
+fn the_ai_page_fills_presets_refuses_non_local_addresses_and_gates_automatic_summaries() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size.x = width;
+            h.app.settings.theme = theme;
+            h.act(Action::ShowSettingsPage(SettingsPage::Ai));
+            h.frames(2);
+            let texts = painted_texts(&h);
+            assert!(texts.iter().any(|t| t == "AI"), "title at {width}");
+            assert!(texts.iter().any(|t| t == "Load models"));
+            assert!(texts.iter().any(|t| t == "Test connection"));
+            assert!(texts.iter().any(|t| t == "NEVER SUMMARIZE"));
+            assert!(
+                !texts.iter().any(|t| t == "Automatic summaries"),
+                "hidden without a model"
+            );
+
+            // A preset fills in the address.
+            h.act(Action::SetLlmProvider(chaat::settings::Provider::LmStudio));
+            assert_eq!(h.app.settings.llm.base_url, "http://localhost:1234/v1");
+            h.act(Action::SetLlmProvider(chaat::settings::Provider::Custom));
+
+            // A remote address is refused and not saved.
+            h.act(Action::SaveLlmUrl("https://api.example.com/v1".into()));
+            assert_eq!(h.app.settings.llm.base_url, "http://localhost:1234/v1");
+            h.frames(2);
+            assert!(
+                painted_texts(&h)
+                    .iter()
+                    .any(|t| t == "Chaat only talks to a model on this computer"),
+                "refusal at {width}"
+            );
+            h.act(Action::SaveLlmUrl("http://127.0.0.1:8080/v1".into()));
+            assert_eq!(h.app.settings.llm.base_url, "http://127.0.0.1:8080/v1");
+            h.frames(2);
+            assert!(
+                !painted_texts(&h)
+                    .iter()
+                    .any(|t| t == "Chaat only talks to a model on this computer")
+            );
+
+            // The switch needs a model, and starts off.
+            h.act(Action::SetLlmAuto(true));
+            assert!(!h.app.settings.llm.auto_summaries);
+            h.act(Action::SetLlmModel("llama3".into()));
+            h.frames(2);
+            assert!(
+                painted_texts(&h).iter().any(|t| t == "Automatic summaries"),
+                "switch shown with a model at {width}"
+            );
+            assert!(!h.app.settings.llm.auto_summaries);
+
+            // Never summarize lists what was excluded, with Remove.
+            h.act(Action::NeverSummarize {
+                conversation: "19:x@thread.v2".into(),
+                never: true,
+            });
+            h.frames(2);
+            assert!(
+                painted_texts(&h)
+                    .iter()
+                    .any(|t| t == "A conversation that is not listed")
+            );
+            h.act(Action::NeverSummarize {
+                conversation: "19:x@thread.v2".into(),
+                never: false,
+            });
+            assert!(h.app.settings.llm.never_summarize.is_empty());
+        }
+    }
+}

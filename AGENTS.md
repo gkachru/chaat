@@ -70,6 +70,20 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   person added it does not run until they say so. Chaat treats every plugin line as
   untrusted: unknown messages are ignored, and beyond showing it (and
   raising the window), nothing happens until the person clicks.
+- **Local LLM summaries.** Only when the person has set an LLM endpoint
+  (Settings › AI) whose host is this computer (loopback names and
+  addresses only, checked when saved and before each request) may Chaat
+  send it message text, and only: the unread messages of one conversation
+  or channel thread and up to 5 earlier ones, or summaries Chaat made
+  earlier, as plain text (sender name, time, text; no HTML, URLs, images
+  or attachments), at most 24 000 bytes a request, never for a
+  conversation on the person's "Never summarize" list, on the person's
+  click or automatically when they turned that on. Never a non-loopback
+  endpoint. An optional key lives in the credential store and goes only
+  to that endpoint, never with a Graph token. Requests, prompts and
+  answers are never logged. Answers are text shown to the person; Chaat
+  never sends, reacts or changes anything because of one. (`src/llm.rs`,
+  `docs/llm.md`.)
 - **Never poll Graph.** Microsoft's Teams API rules allow fetching when the
   person looks and at most one unattended refresh a day. Polling violates
   the Microsoft APIs Terms of Use. Every refresh of a cached list (chats,

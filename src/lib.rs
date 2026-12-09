@@ -25,6 +25,7 @@ pub mod files;
 pub mod graph;
 pub mod html;
 pub mod images;
+pub mod llm;
 pub mod model;
 pub mod notify;
 pub mod outbox;

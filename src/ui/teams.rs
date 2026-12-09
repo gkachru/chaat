@@ -68,6 +68,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 let unread = account.unread_channels.contains_key(&channel.id);
                                 let muted =
                                     app.settings.notify.muted_channels.contains(&channel.id);
+                                let never = !app.settings.llm.may_summarize(
+                                    account.id.as_deref().unwrap_or_default(),
+                                    &channel.id,
+                                );
                                 let response = channel_row(
                                     ui,
                                     app,
@@ -83,6 +87,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     if widgets::menu_item(ui, &palette, icon, label) {
                                         actions
                                             .push(Action::MuteChannel(channel.id.clone(), !muted));
+                                        ui.close();
+                                    }
+                                    let (icon, label) = widgets::summaries_item_look(never);
+                                    if widgets::menu_item(ui, &palette, icon, label) {
+                                        actions.push(Action::ForAccount(
+                                            j,
+                                            Box::new(Action::NeverSummarize {
+                                                conversation: channel.id.clone(),
+                                                never: !never,
+                                            }),
+                                        ));
                                         ui.close();
                                     }
                                 });

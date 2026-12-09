@@ -102,6 +102,7 @@ Chaat stays in control of what a plugin gets:
 | Real-time updates | ✅ On open, focus and refresh. ✅ Push through a self-hostable `chaat-relay`, or through a push relay plugin with a `cloudflared` tunnel instead of a hosted relay, since Microsoft forbids polling ([why](docs/realtime.md)) |
 | Multiple accounts with a Unified view, setting your availability and status message | ✅ Implemented ([above](#every-account-in-one-window)) |
 | Pinned chats | ✅ On this device, in each account and in Unified Chats; Teams has no API to sync them |
+| Local language model settings (Settings › AI) | ⚠️ Point Chaat at Ollama, LM Studio or another OpenAI-compatible server on this computer; other addresses are refused. Summaries come later ([details](docs/llm.md)) |
 | Out of office (automatic replies) | ✅ In Settings and an account's menu, for accounts with an Exchange Online mailbox |
 | Typing indicators | ⚠️ Through an optional plugin, since Graph has no typing API; chats only. Tested headless and with fake plugins, not live ([how](docs/plugins.md#typing-indicators)) |
 | Read receipts | ⚠️ Through an optional plugin, since Graph has no read state for other people; 1:1 and group chats of up to 20 people. Tested headless and with fake plugins, not live ([how](docs/plugins.md#read-receipts)) |

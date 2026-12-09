@@ -888,6 +888,7 @@ pub enum SettingsPage {
     Appearance,
     Calls,
     Push,
+    Ai,
     Shortcuts,
     Plugins,
     Advanced,
@@ -895,7 +896,7 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Account,
         Self::OutOfOffice,
         Self::General,
@@ -903,6 +904,7 @@ impl SettingsPage {
         Self::Notifications,
         Self::Calls,
         Self::Push,
+        Self::Ai,
         Self::Plugins,
         Self::Shortcuts,
         Self::Advanced,
@@ -918,6 +920,7 @@ impl SettingsPage {
             Self::Appearance => "Appearance",
             Self::Calls => "Calls and meetings",
             Self::Push => "Push updates",
+            Self::Ai => "AI",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Plugins => "Plugins",
             Self::Advanced => "Advanced",
@@ -1371,6 +1374,28 @@ pub enum Action {
     SetRelayKey(Option<String>),
     /// Connect to the relay again now, for accounts whose push failed.
     RetryRelay,
+    /// Settings > AI: the kind of model server. A preset also sets the
+    /// address.
+    SetLlmProvider(crate::settings::Provider),
+    /// Settings > AI: save the base URL, if its host is this computer.
+    SaveLlmUrl(String),
+    SetLlmModel(String),
+    SetLlmParams {
+        temperature: f32,
+        max_tokens: u32,
+    },
+    SetLlmAuto(bool),
+    /// The model server's API key; `None` removes it.
+    SetLlmKey(Option<String>),
+    /// Ask the model server for its models.
+    LoadLlmModels,
+    TestLlm,
+    /// Never summarize (true) or allow summaries of (false) a chat or
+    /// channel of the account this action runs for, by chat or channel ID.
+    NeverSummarize {
+        conversation: String,
+        never: bool,
+    },
     /// Look up the names Graph left out of a system event, by user id.
     LookUpNames(Vec<String>),
     /// Load the photos of avatars drawn without one, by user id.
