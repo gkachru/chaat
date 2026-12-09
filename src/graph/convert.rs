@@ -133,17 +133,9 @@ pub fn chat(chat: g::Chat, me: &str) -> Chat {
         hidden: viewpoint.is_hidden.unwrap_or(false),
         app: None,
     };
-    // A bot's chat: its last message is the only place Graph names it.
-    if let Some(preview) = converted.preview.clone()
-        && let Some(author) = preview.author
-    {
-        converted.learn_app(&crate::model::Message {
-            author_id: preview.author_id,
-            author,
-            system: preview.system,
-            ..Default::default()
-        });
-    }
+    // A chat with a bot, or with someone who left: its last message may be
+    // the only place Graph names them.
+    converted.learn_peer_name_from_preview(me);
     converted
 }
 

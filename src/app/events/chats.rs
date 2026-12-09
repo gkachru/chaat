@@ -205,7 +205,7 @@ impl App {
             }
         }
         // Read state Chaat set locally survives a cached list, and so does a
-        // bot's name learned from its messages.
+        // name learned from messages (a bot, or someone who left).
         for chat in &mut chats {
             let Some(known) = self.chats.iter().find(|c| c.id == chat.id) else {
                 continue;
@@ -218,6 +218,11 @@ impl App {
             }
         }
         self.keep_newer_previews(&mut chats);
+        for chat in &mut chats {
+            if chat.app.is_none() {
+                chat.learn_peer_name_from_preview(&me);
+            }
+        }
         self.chats = chats;
         // One toast per chat; the kind and title come from the new list.
         for (chat, item) in notices {

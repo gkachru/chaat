@@ -32,6 +32,16 @@ pub struct Store {
     db: Connection,
 }
 
+/// The person in a one-on-one chat that names nobody else: its one named
+/// member, if any.
+fn person(chat: &Chat) -> Option<&str> {
+    let mut named = chat.members.iter().filter(|m| !m.display_name.is_empty());
+    match (named.next(), named.next()) {
+        (Some(member), None) => Some(member.user_id.as_str()),
+        _ => None,
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -252,30 +262,34 @@ impl Store {
             {
                 chat.preview = Some(Preview::of(last));
             }
+            let me = person(chat).map(str::to_owned);
             if chat.app.is_none()
                 && chat.lacks_peer()
-                && let Ok(Some(app)) = self.newest_app_message(&conversation)
+                && let Ok(Some(peer)) = self.newest_peer_message(&conversation, me.as_deref())
             {
-                chat.learn_app(&app);
+                chat.learn_peer_name(&peer, me.as_deref().unwrap_or_default());
             }
         }
     }
 
-    /// The newest cached message an app (bot) wrote: no user id, not a
-    /// system event. Names a bot's one-on-one chat, which Graph leaves out
-    /// of the members.
-    fn newest_app_message(
+    /// The newest cached message the other side of a one-on-one chat wrote:
+    /// not a system event, not by the person (`me`; when unknown, only an
+    /// app's message, which has no user id). Names a chat with a bot, which
+    /// Graph leaves out of the members, or with someone who left.
+    fn newest_peer_message(
         &self,
         conversation: &ConversationId,
+        me: Option<&str>,
     ) -> rusqlite::Result<Option<Message>> {
         self.db
             .query_row(
                 "SELECT json FROM messages WHERE conversation = ?1
-                 AND json_extract(json, '$.author_id') IS NULL
+                 AND (json_extract(json, '$.author_id') IS NULL
+                      OR json_extract(json, '$.author_id') <> ?2)
                  AND COALESCE(json_extract(json, '$.system'), 0) = 0
                  AND COALESCE(json_extract(json, '$.author'), '') <> ''
                  ORDER BY created DESC LIMIT 1",
-                params![conversation.key()],
+                params![conversation.key(), me],
                 |row| row.get::<_, String>(0),
             )
             .optional()
@@ -1000,6 +1014,30 @@ mod tests {
         assert_eq!(chats[0].app.as_deref(), Some("eaf-dev"));
         assert_eq!(chats[0].title("u-me"), "eaf-dev");
         assert_eq!(chats[1].app, None, "no messages, no name");
+
+        // Someone who left: Graph keeps them without a name, their cached
+        // messages still carry it. The person's own newer message does not
+        // name the chat.
+        let gone = ConversationId::Chat("19:gone".into());
+        let theirs = Message {
+            author: "Puneet Mehra".into(),
+            author_id: Some("u-gone".into()),
+            ..message("g1", 100, "hello")
+        };
+        let mine = Message {
+            author: "Me".into(),
+            author_id: Some("u-me".into()),
+            ..message("g2", 200, "thanks")
+        };
+        store.save_messages(&gone, &[theirs, mine]).unwrap();
+        let mut gone_chat = chat("19:gone");
+        gone_chat.members.push(crate::model::Member {
+            user_id: "u-gone".into(),
+            ..Default::default()
+        });
+        let mut chats = vec![gone_chat];
+        store.freshen_previews(&mut chats);
+        assert_eq!(chats[0].title("u-me"), "Puneet Mehra");
     }
 
     #[test]

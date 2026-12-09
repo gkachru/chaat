@@ -258,10 +258,19 @@ pub struct Chat {
     /// newer message arrives).
     #[serde(default)]
     pub marked_unread: bool,
-    /// The app (bot) of a one-on-one chat, named from its messages: Graph
-    /// leaves apps out of a chat's members.
+    /// Who a one-on-one chat is with when Graph does not name them, learned
+    /// from their messages: an app (bot), which Graph leaves out of the
+    /// members, or someone who left the organization, whom Graph drops or
+    /// keeps without a name. The field keeps its first name, `app`, so older
+    /// cache files still load.
     #[serde(default)]
     pub app: Option<String>,
+}
+
+/// Whether a message by `author` names the other side of a one-on-one
+/// chat: written by someone other than the person, with a name.
+fn names_peer(author_id: Option<&str>, author: &str, me: &str) -> bool {
+    author_id != Some(me) && !author.trim().is_empty()
 }
 
 /// The person's chat with themselves, Teams' notes. Graph serves its
@@ -287,15 +296,27 @@ impl Chat {
                 < 2
     }
 
-    /// Notes the app this chat is with when `message` came from one: it has
-    /// an author but no user id, and the chat has no named peer.
-    pub fn learn_app(&mut self, message: &Message) {
+    /// Notes who this chat is with when the chat has no named peer and
+    /// `message` came from someone other than the person: an app, or
+    /// someone who left (their messages keep their name).
+    pub fn learn_peer_name(&mut self, message: &Message, me: &str) {
         if self.lacks_peer()
-            && message.author_id.is_none()
             && !message.system
-            && !message.author.trim().is_empty()
+            && names_peer(message.author_id.as_deref(), &message.author, me)
         {
             self.app = Some(message.author.clone());
+        }
+    }
+
+    /// The same, from the list's preview, so a chat is named before it is
+    /// opened when its newest message came from the other side.
+    pub fn learn_peer_name_from_preview(&mut self, me: &str) {
+        let Some(preview) = self.preview.as_ref().filter(|p| !p.system && !p.deleted) else {
+            return;
+        };
+        let author = preview.author.clone().unwrap_or_default();
+        if self.lacks_peer() && names_peer(preview.author_id.as_deref(), &author, me) {
+            self.app = Some(author);
         }
     }
 
@@ -331,7 +352,7 @@ impl Chat {
         // for the same chat disagree; sorting keeps the title from changing.
         others.sort_by_cached_key(|name| name.to_lowercase());
         match others.len() {
-            // An app (bot): Graph lists only the person as a member.
+            // An app (bot), or someone who left, named from their messages.
             0 if self.kind == ChatKind::OneOnOne
                 && let Some(app) = self.app.as_deref().filter(|a| !a.trim().is_empty()) =>
             {
@@ -1565,6 +1586,54 @@ mod tests {
         assert_eq!(chat.title("u-me"), "Just you");
     }
 
+    /// Graph keeps someone who left as a member without a name, but their
+    /// messages still carry it.
+    #[test]
+    fn a_one_on_one_chat_with_someone_gone_is_named_from_their_messages() {
+        let mut chat = Chat {
+            kind: ChatKind::OneOnOne,
+            members: vec![member("u-me", "Me"), member("u-gone", "")],
+            preview: Some(Preview {
+                author_id: Some("u-me".into()),
+                author: Some("Me".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        chat.learn_peer_name_from_preview("u-me");
+        assert_eq!(chat.title("u-me"), "Unknown user", "my own preview");
+        let theirs = Message {
+            author_id: Some("u-gone".into()),
+            author: "Puneet Mehra".into(),
+            ..Default::default()
+        };
+        chat.learn_peer_name(&theirs, "u-me");
+        assert_eq!(chat.title("u-me"), "Puneet Mehra");
+
+        let mut listed = Chat {
+            kind: ChatKind::OneOnOne,
+            members: vec![member("u-me", "Me")],
+            preview: Some(Preview {
+                author_id: Some("u-gone".into()),
+                author: Some("Puneet Mehra".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        listed.learn_peer_name_from_preview("u-me");
+        assert_eq!(listed.title("u-me"), "Puneet Mehra");
+
+        // A chat whose peer has a name is left alone.
+        let mut named = Chat {
+            kind: ChatKind::OneOnOne,
+            members: vec![member("u-me", "Me"), member("u-ada", "Ada")],
+            ..Default::default()
+        };
+        named.learn_peer_name(&theirs, "u-me");
+        assert_eq!(named.app, None);
+        assert_eq!(named.title("u-me"), "Ada");
+    }
+
     /// Graph leaves a bot out of the members; its messages name it.
     #[test]
     fn a_one_on_one_chat_with_an_app_is_named_after_it() {
@@ -1583,14 +1652,14 @@ mod tests {
             author: "Someone".into(),
             ..Default::default()
         };
-        chat.learn_app(&mine);
-        chat.learn_app(&event);
+        chat.learn_peer_name(&mine, "u-me");
+        chat.learn_peer_name(&event, "u-me");
         assert_eq!(chat.title("u-me"), "Unknown user");
         let bot = Message {
             author: "eaf-dev".into(),
             ..Default::default()
         };
-        chat.learn_app(&bot);
+        chat.learn_peer_name(&bot, "u-me");
         assert_eq!(chat.title("u-me"), "eaf-dev");
 
         // A chat with a named person never takes an app's name.
@@ -1599,7 +1668,7 @@ mod tests {
             members: vec![member("u-me", "Me"), member("u-ada", "Ada")],
             ..Default::default()
         };
-        people.learn_app(&bot);
+        people.learn_peer_name(&bot, "u-me");
         assert_eq!(people.app, None);
         assert_eq!(people.title("u-me"), "Ada");
     }
