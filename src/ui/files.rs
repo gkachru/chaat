@@ -89,15 +89,7 @@ fn selected_index(items: &[Item], selected: Option<&(usize, String, String)>) ->
         .or(if items.is_empty() { None } else { Some(0) })
 }
 
-fn tile_icon(kind: Kind) -> Icon {
-    match kind {
-        Kind::Image => Icon::Image,
-        Kind::Media => Icon::Video,
-        _ => Icon::File,
-    }
-}
-
-/// The kinds with a chip of their own, before More.
+/// The kinds listed first in the Type group, before the rest.
 const CHIP_KINDS: [Kind; 5] = [
     Kind::Document,
     Kind::Pdf,
@@ -105,20 +97,6 @@ const CHIP_KINDS: [Kind; 5] = [
     Kind::Presentation,
     Kind::Image,
 ];
-
-/// Hover text of a type chip.
-fn chip_hint(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Document => "Show documents only",
-        Kind::Pdf => "Show PDFs only",
-        Kind::Spreadsheet => "Show spreadsheets only",
-        Kind::Presentation => "Show presentations only",
-        Kind::Image => "Show images only",
-        Kind::Media => "Show video and audio only",
-        Kind::Archive => "Show archives only",
-        Kind::Other => "Show other files only",
-    }
-}
 
 /// What "Go to message" does: switch account when needed, open the
 /// conversation (which also leaves Files for Chats or Teams, even when that
@@ -141,8 +119,22 @@ fn go_to_actions(
     actions
 }
 
-/// The search field and the type chips.
-fn filter_controls(app: &mut App, ui: &mut egui::Ui) {
+fn scope_label(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Everywhere => "Everywhere",
+        Scope::Chats => "Chats only",
+        Scope::Channels => "Channels only",
+    }
+}
+
+/// How many of the type and place filters are off their default.
+fn active_filters(filter: &files::Filter) -> usize {
+    usize::from(filter.kind.is_some()) + usize::from(filter.scope != Scope::Everywhere)
+}
+
+/// The search field, then one row with the Filter button and the Sort menu,
+/// then the count and a removable chip for each filter that is on.
+fn filter_controls(app: &mut App, ui: &mut egui::Ui, count: usize) {
     let palette = app.palette;
     let filter = &mut app.files_view.filter;
     let field = widgets::text_field(&mut filter.query, "Search files", theme::regular(13.0));
@@ -151,92 +143,82 @@ fn filter_controls(app: &mut App, ui: &mut egui::Ui) {
         filter.query.clear();
     }
     ui.add_space(8.0);
-    // Wrapped, so the chips never widen the sidebar past its set width.
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        if widgets::chip(ui, &palette, "All", filter.kind.is_none())
-            .on_hover_text("Show every kind of file")
-            .clicked()
-        {
-            filter.kind = None;
-        }
-        for kind in CHIP_KINDS {
-            let on = filter.kind == Some(kind);
-            if widgets::chip(ui, &palette, kind.chip(), on)
-                .on_hover_text(chip_hint(kind))
-                .clicked()
-            {
-                filter.kind = if on { None } else { Some(kind) };
-            }
-        }
-        let more_kind = filter.kind.is_some_and(|k| !CHIP_KINDS.contains(&k));
-        let on = more_kind || filter.scope != Scope::Everywhere;
-        let more = widgets::chip(ui, &palette, "More", on).on_hover_text("More filters");
-        egui::Popup::menu(&more)
-            .id(egui::Id::new("files-more-menu"))
+    let active = active_filters(filter);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let button =
+            widgets::dropdown_button(ui, &palette, &widgets::filter_label(active), active > 0)
+                .on_hover_text("Filter by type or place");
+        egui::Popup::menu(&button)
+            .id(egui::Id::new("files-filter-menu"))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.set_min_width(200.0);
-                for kind in [Kind::Media, Kind::Archive, Kind::Other] {
-                    let active = filter.kind == Some(kind);
-                    let icon = if active { Icon::Check } else { tile_icon(kind) };
-                    if widgets::menu_item(ui, &palette, icon, kind.chip()) {
-                        filter.kind = if active { None } else { Some(kind) };
+                ui.set_min_width(190.0);
+                widgets::menu_heading(ui, &palette, "Type");
+                if widgets::choice_item(ui, &palette, "All", filter.kind.is_none()) {
+                    filter.kind = None;
+                }
+                for kind in CHIP_KINDS
+                    .into_iter()
+                    .chain([Kind::Media, Kind::Archive, Kind::Other])
+                {
+                    let on = filter.kind == Some(kind);
+                    if widgets::choice_item(ui, &palette, kind.chip(), on) {
+                        filter.kind = Some(kind);
                     }
                 }
-                ui.separator();
-                for (scope, label, idle) in [
-                    (Scope::Everywhere, "Everywhere", Icon::Folder),
-                    (Scope::Chats, "Chats only", Icon::Chat),
-                    (Scope::Channels, "Channels only", Icon::Teams),
-                ] {
-                    let icon = if filter.scope == scope {
-                        Icon::Check
-                    } else {
-                        idle
-                    };
-                    if widgets::menu_item(ui, &palette, icon, label) {
+                widgets::menu_heading(ui, &palette, "Place");
+                for scope in [Scope::Everywhere, Scope::Chats, Scope::Channels] {
+                    if widgets::choice_item(ui, &palette, scope_label(scope), filter.scope == scope)
+                    {
                         filter.scope = scope;
                     }
                 }
+                if active > 0 {
+                    ui.separator();
+                    if widgets::menu_item(ui, &palette, Icon::Close, "Clear filters") {
+                        filter.kind = None;
+                        filter.scope = Scope::Everywhere;
+                    }
+                }
             });
-    });
-    ui.add_space(8.0);
-}
-
-/// The sort menu on the left and the count on the right.
-fn sort_row(app: &mut App, ui: &mut egui::Ui, count: usize) {
-    let palette = app.palette;
-    let sort = &mut app.files_view.filter.sort;
-    ui.horizontal(|ui| {
-        let button = widgets::pill(ui, &palette, Icon::ChevronDown, sort.label(), false)
-            .on_hover_text("Sort files");
+        let sort = &mut filter.sort;
+        let button =
+            widgets::dropdown_button(ui, &palette, sort.label(), false).on_hover_text("Sort files");
         egui::Popup::menu(&button)
             .id(egui::Id::new("files-sort-menu"))
             .show(|ui| {
                 ui.set_min_width(180.0);
                 for option in files::Sort::ALL {
-                    let icon = if *sort == option {
-                        Icon::Check
-                    } else {
-                        Icon::List
-                    };
-                    if widgets::menu_item(ui, &palette, icon, option.label()) {
+                    if widgets::choice_item(ui, &palette, option.label(), *sort == option) {
                         *sort = option;
                     }
                 }
             });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let text = if count == 1 {
-                "1 file".to_owned()
-            } else {
-                format!("{count} files")
-            };
-            ui.label(
-                egui::RichText::new(text)
-                    .font(theme::regular(13.0))
-                    .color(palette.dim),
-            );
-        });
+    });
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let text = if count == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{count} files")
+        };
+        ui.label(
+            egui::RichText::new(text)
+                .font(theme::regular(13.0))
+                .color(palette.dim),
+        );
+        if let Some(kind) = filter.kind
+            && widgets::filter_chip(ui, &palette, kind.chip()).clicked()
+        {
+            filter.kind = None;
+        }
+        if filter.scope != Scope::Everywhere
+            && widgets::filter_chip(ui, &palette, scope_label(filter.scope)).clicked()
+        {
+            filter.scope = Scope::Everywhere;
+        }
     });
     ui.add_space(6.0);
 }
@@ -244,14 +226,11 @@ fn sort_row(app: &mut App, ui: &mut egui::Ui, count: usize) {
 /// The sidebar: filters, then the list.
 pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(12, 0))
-        .show(ui, |ui| filter_controls(app, ui));
     let total = all_rows(app).len();
     let items = items(app);
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 0))
-        .show(ui, |ui| sort_row(app, ui, items.len()));
+        .show(ui, |ui| filter_controls(app, ui, items.len()));
     let Some(active) = selected_index(&items, app.files_view.selected.as_ref()) else {
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(18, 0))
@@ -583,10 +562,13 @@ mod tests {
     }
 
     #[test]
-    fn chip_hints_read_as_plain_english() {
-        assert_eq!(chip_hint(Kind::Pdf), "Show PDFs only");
-        for kind in CHIP_KINDS {
-            assert!(chip_hint(kind).starts_with("Show "));
-        }
+    fn active_filters_count_only_non_default_ones() {
+        let mut filter = files::Filter::default();
+        assert_eq!(active_filters(&filter), 0);
+        filter.kind = Some(Kind::Pdf);
+        assert_eq!(active_filters(&filter), 1);
+        filter.scope = Scope::Chats;
+        assert_eq!(active_filters(&filter), 2);
+        assert_eq!(scope_label(Scope::Chats), "Chats only");
     }
 }

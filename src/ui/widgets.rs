@@ -833,6 +833,142 @@ pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, text: &str) -> bool
         .clicked()
 }
 
+/// A button that opens a menu or popup: the text, then a down chevron. With
+/// `active` it is tinted with the accent (a filter is on).
+pub fn dropdown_button(ui: &mut Ui, palette: &Palette, text: &str, active: bool) -> Response {
+    let fg = if active { palette.accent } else { palette.text };
+    let galley = ui
+        .ctx()
+        .fonts_mut(|f| f.layout_no_wrap(text.to_owned(), theme::medium(13.0), fg));
+    let size = vec2(galley.size().x + 12.0 + 6.0 + 15.0 + 8.0, PILL_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let radius = CornerRadius::same(14);
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, radius, palette.surface_hover);
+        }
+        let stroke = if active {
+            palette.accent
+        } else {
+            palette.outline
+        };
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, stroke),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            fg,
+        );
+        let chevron = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 8.0 - 7.5, rect.center().y),
+            Vec2::splat(15.0),
+        );
+        Icon::ChevronDown.image(fg, 15.0).paint_at(ui, chevron);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A small removable chip for one active filter: the text and a close icon.
+/// Clicking it removes that filter.
+pub fn filter_chip(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
+    let galley = ui
+        .ctx()
+        .fonts_mut(|f| f.layout_no_wrap(text.to_owned(), theme::regular(12.0), palette.text));
+    let size = vec2(galley.size().x + 10.0 + 4.0 + 12.0 + 6.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let radius = CornerRadius::same(12);
+        let fill = if response.hovered() || response.has_focus() {
+            palette.surface_active
+        } else {
+            palette.surface_hover
+        };
+        ui.painter().rect_filled(rect, radius, fill);
+        ui.painter().galley(
+            egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette.text,
+        );
+        let close = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 6.0 - 6.0, rect.center().y),
+            Vec2::splat(12.0),
+        );
+        Icon::Close
+            .image(palette.secondary, 12.0)
+            .paint_at(ui, close);
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Remove this filter")
+}
+
+/// A small heading between groups of options in a popup.
+pub fn menu_heading(ui: &mut Ui, palette: &Palette, text: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::semibold(11.0))
+            .color(palette.dim),
+    );
+    ui.add_space(2.0);
+}
+
+/// One option of a popup group: a check at the left while `selected`.
+/// Returns whether it was clicked.
+pub fn choice_item(ui: &mut Ui, palette: &Palette, text: &str, selected: bool) -> bool {
+    let text_width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), theme::regular(13.0), palette.text)
+        .size()
+        .x;
+    let width = if ui.is_sizing_pass() {
+        text_width + 44.0
+    } else {
+        ui.available_width().max(text_width + 44.0)
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+        }
+        if selected {
+            Icon::Check.image(palette.accent, 16.0).paint_at(
+                ui,
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.left() + 16.0, rect.center().y),
+                    Vec2::splat(16.0),
+                ),
+            );
+        }
+        ui.painter().text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            theme::regular(13.0),
+            palette.text,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// The label of a filter button: "Filter", or "Filter · 2" with `active`
+/// filters on.
+pub fn filter_label(active: usize) -> String {
+    if active == 0 {
+        "Filter".to_owned()
+    } else {
+        format!("Filter · {active}")
+    }
+}
+
 /// A full-width list row of `height` with the radius-8 wash behind it:
 /// `surface_active` when `selected`, `surface_hover` under the pointer. The
 /// rect returned is the washed one (the row inset by 8 and 2 points).

@@ -142,20 +142,18 @@ fn controls(app: &mut App, ui: &mut egui::Ui, count: usize) {
     }
     ui.add_space(8.0);
     let sort = &mut filter.sort;
+    // There is nothing to filter by beyond the search, so the row holds the
+    // Sort menu and the count.
     ui.horizontal(|ui| {
-        let button = widgets::pill(ui, &palette, Icon::ChevronDown, sort.label(), false)
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let button = widgets::dropdown_button(ui, &palette, sort.label(), false)
             .on_hover_text("Sort recordings");
         egui::Popup::menu(&button)
             .id(egui::Id::new("recordings-sort-menu"))
             .show(|ui| {
                 ui.set_min_width(180.0);
                 for option in recordings::Sort::ALL {
-                    let icon = if *sort == option {
-                        Icon::Check
-                    } else {
-                        Icon::List
-                    };
-                    if widgets::menu_item(ui, &palette, icon, option.label()) {
+                    if widgets::choice_item(ui, &palette, option.label(), *sort == option) {
                         *sort = option;
                     }
                 }

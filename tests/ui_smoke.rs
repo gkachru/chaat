@@ -3600,8 +3600,8 @@ fn files_section_draws_in_both_themes_and_widths() {
                 "the file row shows at {width} in {theme:?}"
             );
             assert!(
-                texts.iter().any(|t| t == "Sheets") && texts.iter().any(|t| t == "More"),
-                "the chips show at {width} in {theme:?}"
+                texts.iter().any(|t| t == "Filter") && texts.iter().any(|t| t == "Newest first"),
+                "the filter row shows at {width} in {theme:?}"
             );
             assert_eq!(
                 count_text(&h).as_deref(),
@@ -3617,7 +3617,7 @@ fn files_section_draws_in_both_themes_and_widths() {
                 "the card paints the kind at {width} in {theme:?}"
             );
             // No chip is painted past the window's right edge.
-            for text in find_text(&h, "More") {
+            for text in find_text(&h, "Filter") {
                 assert!(text.pos.x + text.galley.size().x <= width);
             }
         }
@@ -3649,27 +3649,82 @@ fn files_filter_narrows_the_list_and_can_be_cleared() {
 }
 
 #[test]
-fn files_chip_and_query_filter_by_click_and_text() {
+fn files_filter_popup_filters_and_chip_removes() {
     let mut h = open_files(1280.0, &ThemeChoice::Dark);
     dismiss_sign_in_card(&mut h);
-    let pos = ring_text_pos(&h, "Sheets").unwrap();
-    h.click(pos);
-    h.frames(2);
+    assert!(find_text(&h, "Spreadsheets").is_empty() && find_text(&h, "Sheets").is_empty());
+    click_text(&mut h, "Filter");
+    click_text(&mut h, "Sheets");
     assert_eq!(
         h.app.files_view.filter.kind,
         Some(chaat::files::Kind::Spreadsheet)
     );
     assert_eq!(count_text(&h).as_deref(), Some("1 file"));
-    // Clicking the chip again turns it off.
-    let pos = ring_text_pos(&h, "Sheets").unwrap();
-    h.click(pos);
+    assert!(!find_text(&h, "Filter · 1").is_empty());
+    // Click outside closes the popup; a removable chip stays under the row.
+    h.click(egui::pos2(900.0, 500.0));
     h.frames(2);
+    assert_eq!(find_text(&h, "Sheets").len(), 1, "one chip, popup closed");
+    click_text(&mut h, "Sheets");
     assert!(h.app.files_view.filter.kind.is_none());
+    assert!(find_text(&h, "Sheets").is_empty());
     // The query matches the person who shared.
     h.app.files_view.filter.query = "grace".into();
     h.frames(2);
     assert_eq!(count_text(&h).as_deref(), Some("1 file"));
     assert!(!find_text(&h, "rollback-plan.pdf").is_empty());
+}
+
+#[test]
+fn files_sort_dropdown_changes_order() {
+    let mut h = open_files(1280.0, &ThemeChoice::Dark);
+    dismiss_sign_in_card(&mut h);
+    click_text(&mut h, "Newest first");
+    click_text(&mut h, "Oldest first");
+    assert_eq!(h.app.files_view.filter.sort, chaat::files::Sort::Oldest);
+    assert!(!find_text(&h, "Oldest first").is_empty());
+}
+
+#[test]
+fn filter_rows_stay_on_one_line() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let h = open_unread(width, &theme);
+            assert_one_row(&h, "Filter", "Priority", width, &theme);
+            let mut h = open_files(width, &theme);
+            h.app.files_view.filter.kind = Some(chaat::files::Kind::Pdf);
+            h.app.files_view.filter.scope = chaat::files::Scope::Channels;
+            h.frames(2);
+            assert_one_row(&h, "Filter · 2", "Newest first", width, &theme);
+            let h = open_recordings(width, &theme);
+            let sort = find_text(&h, "Newest first");
+            assert_eq!(sort.len(), 1);
+            assert!(sort[0].pos.x + sort[0].galley.size().x < 340.0);
+        }
+    }
+}
+
+/// The Filter button and the sort button share a line inside the sidebar.
+fn assert_one_row(h: &Harness, filter: &str, sort: &str, width: f32, theme: &ThemeChoice) {
+    let filter = find_text(h, filter);
+    let sort = find_text(h, sort);
+    assert_eq!(filter.len(), 1, "{width} {theme:?}");
+    assert_eq!(sort.len(), 1, "{width} {theme:?}");
+    assert!(
+        (filter[0].pos.y - sort[0].pos.y).abs() < 2.0,
+        "the filter and sort buttons share a row at {width} in {theme:?}"
+    );
+    assert!(
+        sort[0].pos.x + sort[0].galley.size().x < 300.0 + 24.0,
+        "the row fits the sidebar at {width} in {theme:?}"
+    );
+}
+
+/// Clicks the first painted text equal to `wanted`, then draws two frames.
+fn click_text(h: &mut Harness, wanted: &str) {
+    let pos = ring_text_pos(h, wanted).unwrap_or_else(|| panic!("{wanted} is painted"));
+    h.click(pos);
+    h.frames(2);
 }
 
 #[test]
@@ -10321,13 +10376,84 @@ fn unread_section_fits_narrow_and_wide() {
                     text.galley.job.text
                 );
             }
-            // In Unified Chats the account filter shows; one account hides it.
+            // In Unified Chats the Filter popup offers the account group; one
+            // account hides it.
+            h.app.rings.clear();
+            for state in h.app.plugins.values_mut() {
+                state.sign_in.clear();
+            }
+            h.frames(2);
+            click_text(&mut h, "Filter");
             assert!(!find_text(&h, "All accounts").is_empty());
             h.act(Action::ShowAccount(0));
             h.frames(2);
             assert!(find_text(&h, "All accounts").is_empty());
         }
     }
+}
+
+#[test]
+fn unread_filter_popup_filters_and_chip_removes() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = open_unread(1280.0, &theme);
+        h.app.rings.clear();
+        for state in h.app.plugins.values_mut() {
+            state.sign_in.clear();
+        }
+        h.frames(2);
+        assert!(find_text(&h, "Group").is_empty(), "no chips by default");
+        click_text(&mut h, "Filter");
+        click_text(&mut h, "Group");
+        assert_eq!(
+            h.app.unread_view.filter.kind,
+            chaat::unread::KindFilter::Group
+        );
+        assert!(!find_text(&h, "Filter · 1").is_empty());
+        let one_on_one = |h: &Harness| painted_texts(h).iter().any(|t| t.starts_with("No rush."));
+        h.click(egui::pos2(1000.0, 600.0));
+        h.frames(2);
+        assert!(!one_on_one(&h), "the 1:1 card is filtered out");
+        assert!(!find_text(&h, "On-call").is_empty());
+        assert_eq!(find_text(&h, "Group").len(), 1, "the removable chip");
+        click_text(&mut h, "Group");
+        assert_eq!(
+            h.app.unread_view.filter.kind,
+            chaat::unread::KindFilter::All
+        );
+        assert!(one_on_one(&h));
+        // Time and Clear filters.
+        click_text(&mut h, "Filter");
+        click_text(&mut h, "Today");
+        assert_eq!(h.app.unread_view.filter.since, chaat::unread::Since::Today);
+        click_text(&mut h, "Clear filters");
+        assert_eq!(h.app.unread_view.filter, chaat::unread::Filter::default());
+    }
+}
+
+#[test]
+fn unread_sort_dropdown_changes_order() {
+    let mut h = open_unread(1280.0, &ThemeChoice::Dark);
+    h.app.rings.clear();
+    for state in h.app.plugins.values_mut() {
+        state.sign_in.clear();
+    }
+    h.frames(2);
+    click_text(&mut h, "Priority");
+    click_text(&mut h, "Oldest first");
+    assert_eq!(h.app.unread_view.sort, chaat::unread::Sort::Oldest);
+    assert!(!find_text(&h, "Oldest first").is_empty());
+}
+
+#[test]
+fn recordings_sort_dropdown_changes_order() {
+    let mut h = open_recordings(1280.0, &ThemeChoice::Dark);
+    dismiss_sign_in_card(&mut h);
+    click_text(&mut h, "Newest first");
+    click_text(&mut h, "Name");
+    assert_eq!(
+        h.app.recordings_view.filter.sort,
+        chaat::recordings::Sort::Name
+    );
 }
 
 fn total_unread(h: &Harness) -> usize {

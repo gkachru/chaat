@@ -103,7 +103,141 @@ fn tidy(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// The sidebar: search, summary, type chips, time and sort menus.
+fn kind_label(kind: KindFilter) -> &'static str {
+    match kind {
+        KindFilter::All => "All",
+        KindFilter::Mentions => "Mentions",
+        KindFilter::OneOnOne => "1:1",
+        KindFilter::Group => "Group",
+        KindFilter::Meeting => "Meeting",
+    }
+}
+
+/// How many of the type, time and account filters are off their default.
+fn active_filters(filter: &Filter) -> usize {
+    usize::from(filter.kind != KindFilter::All)
+        + usize::from(filter.since != Since::All)
+        + usize::from(filter.account.is_some())
+}
+
+/// One row: the Filter button (a popup of every option) and the Sort menu,
+/// then a removable chip for each filter that is on.
+fn filter_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    view: &mut UnreadView,
+    unified: bool,
+    names: &[String],
+) {
+    let active = active_filters(&view.filter);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let filter =
+            widgets::dropdown_button(ui, palette, &widgets::filter_label(active), active > 0)
+                .on_hover_text("Filter by type, time or account");
+        egui::Popup::menu(&filter)
+            .id(egui::Id::new("unread-filter-menu"))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(190.0);
+                widgets::menu_heading(ui, palette, "Type");
+                for kind in [
+                    KindFilter::All,
+                    KindFilter::Mentions,
+                    KindFilter::OneOnOne,
+                    KindFilter::Group,
+                    KindFilter::Meeting,
+                ] {
+                    if widgets::choice_item(ui, palette, kind_label(kind), view.filter.kind == kind)
+                    {
+                        view.filter.kind = kind;
+                    }
+                }
+                widgets::menu_heading(ui, palette, "Time");
+                for option in [Since::All, Since::Today, Since::Yesterday] {
+                    if widgets::choice_item(
+                        ui,
+                        palette,
+                        since_label(option),
+                        view.filter.since == option,
+                    ) {
+                        view.filter.since = option;
+                    }
+                }
+                if unified {
+                    widgets::menu_heading(ui, palette, "Account");
+                    if widgets::choice_item(
+                        ui,
+                        palette,
+                        "All accounts",
+                        view.filter.account.is_none(),
+                    ) {
+                        view.filter.account = None;
+                    }
+                    for (index, name) in names.iter().enumerate() {
+                        if widgets::choice_item(
+                            ui,
+                            palette,
+                            name,
+                            view.filter.account == Some(index),
+                        ) {
+                            view.filter.account = Some(index);
+                        }
+                    }
+                }
+                if active > 0 {
+                    ui.separator();
+                    if widgets::menu_item(ui, palette, Icon::Close, "Clear filters") {
+                        clear_filters(&mut view.filter);
+                    }
+                }
+            });
+        let sort = widgets::dropdown_button(ui, palette, sort_label(view.sort), false)
+            .on_hover_text("Sort unread chats");
+        egui::Popup::menu(&sort)
+            .id(egui::Id::new("unread-sort-menu"))
+            .show(|ui| {
+                ui.set_min_width(160.0);
+                for option in [Sort::Priority, Sort::Newest, Sort::Oldest] {
+                    if widgets::choice_item(ui, palette, sort_label(option), view.sort == option) {
+                        view.sort = option;
+                    }
+                }
+            });
+    });
+    if active == 0 {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        if view.filter.kind != KindFilter::All
+            && widgets::filter_chip(ui, palette, kind_label(view.filter.kind)).clicked()
+        {
+            view.filter.kind = KindFilter::All;
+        }
+        if view.filter.since != Since::All
+            && widgets::filter_chip(ui, palette, since_label(view.filter.since)).clicked()
+        {
+            view.filter.since = Since::All;
+        }
+        if let Some(index) = view.filter.account {
+            let name = names.get(index).map_or("Account", String::as_str);
+            if widgets::filter_chip(ui, palette, name).clicked() {
+                view.filter.account = None;
+            }
+        }
+    });
+}
+
+/// Resets the type, time and account filters; the search text stays.
+fn clear_filters(filter: &mut Filter) {
+    filter.kind = KindFilter::All;
+    filter.since = Since::All;
+    filter.account = None;
+}
+
+/// The sidebar: search, summary, then the filter row.
 pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let all = app.unread_cards();
@@ -161,120 +295,8 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     view.filter.kind = KindFilter::All;
                 }
             });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for (kind, label, hint) in [
-                    (KindFilter::All, "All", "Show every unread chat"),
-                    (
-                        KindFilter::Mentions,
-                        "Mentions",
-                        "Show chats that mention you",
-                    ),
-                    (KindFilter::OneOnOne, "1:1", "Show one-to-one chats only"),
-                    (KindFilter::Group, "Group", "Show group chats only"),
-                    (KindFilter::Meeting, "Meeting", "Show meeting chats only"),
-                ] {
-                    let on = view.filter.kind == kind;
-                    if widgets::chip(ui, &palette, label, on)
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        view.filter.kind = if on { KindFilter::All } else { kind };
-                    }
-                }
-            });
             ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                let since = widgets::pill(
-                    ui,
-                    &palette,
-                    Icon::Clock,
-                    since_label(view.filter.since),
-                    false,
-                )
-                .on_hover_text("Only messages from a time window");
-                egui::Popup::menu(&since)
-                    .id(egui::Id::new("unread-since-menu"))
-                    .show(|ui| {
-                        ui.set_min_width(160.0);
-                        for option in [Since::All, Since::Today, Since::Yesterday] {
-                            let icon = if view.filter.since == option {
-                                Icon::Check
-                            } else {
-                                Icon::Clock
-                            };
-                            if widgets::menu_item(ui, &palette, icon, since_label(option)) {
-                                view.filter.since = option;
-                            }
-                        }
-                    });
-                let sort = widgets::pill(
-                    ui,
-                    &palette,
-                    Icon::ChevronDown,
-                    sort_label(view.sort),
-                    false,
-                )
-                .on_hover_text("Sort unread chats");
-                egui::Popup::menu(&sort)
-                    .id(egui::Id::new("unread-sort-menu"))
-                    .show(|ui| {
-                        ui.set_min_width(160.0);
-                        for option in [Sort::Priority, Sort::Newest, Sort::Oldest] {
-                            let icon = if view.sort == option {
-                                Icon::Check
-                            } else {
-                                Icon::List
-                            };
-                            if widgets::menu_item(ui, &palette, icon, sort_label(option)) {
-                                view.sort = option;
-                            }
-                        }
-                    });
-                if unified {
-                    let current = view
-                        .filter
-                        .account
-                        .and_then(|a| names.get(a))
-                        .map_or("All accounts", String::as_str);
-                    let account = widgets::pill(ui, &palette, Icon::User, current, false)
-                        .on_hover_text("Only one account's chats");
-                    egui::Popup::menu(&account)
-                        .id(egui::Id::new("unread-account-menu"))
-                        .show(|ui| {
-                            ui.set_min_width(180.0);
-                            let icon = if view.filter.account.is_none() {
-                                Icon::Check
-                            } else {
-                                Icon::User
-                            };
-                            if widgets::menu_item(ui, &palette, icon, "All accounts") {
-                                view.filter.account = None;
-                            }
-                            for (index, name) in names.iter().enumerate() {
-                                let icon = if view.filter.account == Some(index) {
-                                    Icon::Check
-                                } else {
-                                    Icon::User
-                                };
-                                if widgets::menu_item(ui, &palette, icon, name) {
-                                    view.filter.account = Some(index);
-                                }
-                            }
-                        });
-                }
-            });
-            ui.add_space(8.0);
-            let filtering = view.filter != Filter::default();
-            if filtering
-                && widgets::chip(ui, &palette, "Clear filters", false)
-                    .on_hover_text("Clear the search, type, time and account filters")
-                    .clicked()
-            {
-                view.filter = Filter::default();
-            }
+            filter_row(ui, &palette, view, unified, &names);
         });
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(18, 0))
