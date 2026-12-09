@@ -2,7 +2,8 @@
 
 - **No telemetry, no Chaat servers.** Chaat talks only to
   `login.microsoftonline.com` (sign-in) and `graph.microsoft.com` (your
-  data). Additional connections: a file larger than 4 MiB is
+  data). Additional connections: a language model server on this computer
+  if you set one up (see below); a file larger than 4 MiB is
   uploaded to the one-time upload URL Graph returns (your organisation's
   OneDrive host), without the Graph token; and an optional `chaat-relay` that
   you run yourself, or a push plugin you add that receives Graph's
@@ -50,6 +51,23 @@
   holds Chaat's tokens. What a plugin does with its data, and what network
   access it has, is its own business: read its documentation and add only
   plugins you trust.
+- **Summaries** ([llm.md](llm.md)) use a language model server you run on
+  this computer, such as Ollama or LM Studio, set up in Settings › AI.
+  Nothing is sent until you set one up and ask for a summary (or turn on
+  automatic summaries). Chaat accepts only an address on this computer
+  (loopback), checks it again before every request, and follows no redirects
+  and no proxy, so message text does not leave the computer through Chaat.
+  For each summary it sends the unread messages of one conversation or
+  channel thread and the message before them, as plain text (sender name,
+  time, text; no HTML, links, images or attachments), at most 24 000 bytes,
+  with the instructions you can edit in Settings › AI. Summarize all sends
+  the summaries Chaat already made, plus the text of cards too short to
+  summarize, with their conversation names. Conversations on your
+  "Never summarize" list are never sent. Summaries are kept in memory until
+  Chaat quits, are never written to disk or logged, and never cause Chaat to
+  send, react or change anything. The model server is your own program: what
+  it keeps or logs is up to it. An optional key for it is stored in the OS
+  credential store (`llm-key`) and sent only to that server.
 - **Calls** run in Teams on the web, in your own Edge or Chrome (or the
   browser you choose). Chaat starts the browser with the meeting or call link
   and nothing else, and opens its own Microsoft sign-in page there so Teams
@@ -71,7 +89,8 @@
   see [permissions.md](permissions.md).
 - **Local data.** The cache of your chats, channels, meetings, photos and
   downloaded Graph-hosted images, plus your drafts and your outbox (the text
-  of messages not sent yet), is a SQLite file in a folder only your user
+  of messages not sent yet), the ids of unread channel posts and your
+  snoozed cards in the Unread section, is a SQLite file in a folder only your user
   can read (0700/0600 on macOS and Linux).
   It is not encrypted yet; full-disk encryption (FileVault, BitLocker, LUKS)
   protects it at rest. Encrypting it with a key held in the credential store
@@ -82,7 +101,10 @@
   - `settings.json` (config): your preferences, each account's ID and its
     rail name, icon and color, the agents allow list (`agent_access`), each
     plugin's path, file hash, approved and refused needs and non-secret
-    option values, muted and pinned chat ids, the ids and names of people you chose
+    option values, muted and pinned chat ids, muted channel ids, the
+    Settings › AI choices (server address, model, answer settings, your
+    edited instructions, the automatic summaries switch and each account's
+    "Never summarize" ids), the ids and names of people you chose
     "Notify when available" for, the relay address and the window's size.
   - Per account, under `accounts/<account>/` (data): `chaat.db` (the cache
     above), `account.json` (the account's ID, display name, sign-in name,
@@ -93,7 +115,7 @@
   - `chaat.log`, `chaat.log.1` (the previous run's log), `panic.log` and
     `window.ron` (saved window state) in the state folder.
   - Secrets are never in these files. They go to the OS credential store
-    under `refresh-token:<account>`, `relay-key` and, for a plugin's secret
+    under `refresh-token:<account>`, `relay-key`, `llm-key` and, for a plugin's secret
     options, `plugin-option:<plugin id>:<option id>`.
   - Message text is never written to the logs.
 - **Notifications** ([notifications.md](notifications.md)). Notification text
