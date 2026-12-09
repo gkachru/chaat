@@ -2191,3 +2191,97 @@ fn a_files_event_replaces_the_list() {
     assert_eq!(app.files.len(), 1);
     assert_eq!(app.files[0].message_id, "c");
 }
+
+fn unread_chat(id: &str, at: i64, read: Option<i64>) -> Chat {
+    Chat {
+        id: id.into(),
+        preview: Some(crate::model::Preview {
+            message_id: format!("m-{id}"),
+            author_id: Some("u-ada".into()),
+            at,
+            ..Default::default()
+        }),
+        last_read: read,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn opening_unread_queries_every_unread_chat() {
+    let (mut app, mut commands) = app();
+    let ctx = egui::Context::default();
+    let mut hidden = unread_chat("19:hidden", 100, Some(50));
+    hidden.hidden = true;
+    app.chats = vec![
+        unread_chat("19:a", 100, Some(50)),
+        unread_chat("19:read", 100, Some(100)),
+        unread_chat("19:b", 90, None),
+        hidden,
+    ];
+    let _ = sent(&mut commands);
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let queries: Vec<_> = sent(&mut commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Account(AccountCommand::Unread(chats)) => Some(chats),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(
+        queries[0],
+        [
+            (ConversationId::Chat("19:a".into()), Some(50)),
+            (ConversationId::Chat("19:b".into()), None),
+        ]
+    );
+    // A reply fills the list; a later messages event re-queries that chat.
+    app.handle(
+        AccountEvent::Unread(vec![(
+            ConversationId::Chat("19:a".into()),
+            vec![message("x", 60)],
+        )]),
+        &ctx,
+    );
+    assert_eq!(app.unread_messages.len(), 1);
+    let _ = sent(&mut commands);
+    app.handle(
+        AccountEvent::Messages {
+            conversation: ConversationId::Chat("19:a".into()),
+            messages: vec![message("y", 70)],
+            merge: crate::backend::Merge::Latest,
+            more: None,
+            cached: false,
+        },
+        &ctx,
+    );
+    let again = sent(&mut commands).into_iter().any(|c| {
+        matches!(c, Command::Account(AccountCommand::Unread(chats))
+            if chats == [(ConversationId::Chat("19:a".into()), Some(50))])
+    });
+    assert!(again);
+}
+
+#[test]
+fn opening_unread_fetches_at_most_twenty_stale_chats() {
+    let (mut app, mut commands) = app();
+    let ctx = egui::Context::default();
+    app.chats = (0..25)
+        .map(|n| unread_chat(&format!("19:c{n:02}"), 1000 + n, Some(1)))
+        .collect();
+    let _ = sent(&mut commands);
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let fetched: Vec<_> = sent(&mut commands)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Account(AccountCommand::Fetch {
+                resource: Resource::Messages(ConversationId::Chat(id)),
+                trigger: Trigger::Opened,
+            }) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fetched.len(), 20);
+    assert_eq!(fetched[0], "19:c24", "newest preview first");
+    assert_eq!(fetched[19], "19:c05");
+}

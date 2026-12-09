@@ -7,6 +7,12 @@ impl App {
         self.settings_page = None;
         if self.section != section {
             self.section = section;
+            if section == Section::Unread {
+                // A fresh visit starts from the cache, not the last one.
+                for account in &mut self.accounts {
+                    account.unread_messages.clear();
+                }
+            }
             self.open = match (section, &self.open) {
                 (Section::Chats, Some(open @ ConversationId::Chat(_))) => Some(open.clone()),
                 (Section::Teams, Some(open @ ConversationId::Channel { .. })) => Some(open.clone()),
@@ -31,6 +37,13 @@ impl App {
                 .collect();
             found.sort_by_key(|m| std::cmp::Reverse(m.created));
             self.recordings = found;
+        }
+        if self.demo && section == Section::Unread {
+            for index in 0..self.accounts.len() {
+                if index == self.active || self.unified_view() {
+                    self.in_account(index, |app| app.demo_unread());
+                }
+            }
         }
         if self.demo && section == Section::Files {
             let mut found: Vec<SharedFile> = self
@@ -59,6 +72,36 @@ impl App {
             found.sort_by_key(|f| std::cmp::Reverse(f.created));
             self.files = found;
         }
+    }
+
+    /// The demo has no backend: the unread messages come from its chats.
+    fn demo_unread(&mut self) {
+        let me = self.me().to_owned();
+        let lists: Vec<_> = self
+            .chats
+            .iter()
+            .filter(|chat| !chat.hidden && chat.is_unread(&me))
+            .map(|chat| {
+                let id = ConversationId::Chat(chat.id.clone());
+                let mut found: Vec<Message> = self
+                    .conversations
+                    .get(&id)
+                    .map(|view| {
+                        view.messages
+                            .iter()
+                            .filter(|m| chat.last_read.is_none_or(|read| m.created > read))
+                            .filter(|m| !m.system && !m.deleted && !m.is_from(&me))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                found.sort_by_key(|m| m.created);
+                let keep = found.len().saturating_sub(50);
+                found.drain(..keep);
+                (id, found)
+            })
+            .collect();
+        self.unread_messages.extend(lists);
     }
 
     pub(in crate::app) fn apply_open_message(

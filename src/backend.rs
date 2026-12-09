@@ -332,6 +332,10 @@ pub enum AccountCommand {
     /// The files shared in cached messages, newest first (local cache
     /// only).
     Files,
+    /// The cached messages after each chat's read point (`None`: all of
+    /// them), for the Unread section: not system, not deleted, not mine,
+    /// oldest first, at most `UNREAD_MESSAGE_LIMIT` a chat (local cache only).
+    Unread(Vec<(ConversationId, Option<Millis>)>),
     /// Find in one open conversation. Without `remote`, local hits only.
     /// With it (the query has paused), the local hits merged with Microsoft
     /// Search hits for the same conversation, in one event.
@@ -507,6 +511,8 @@ pub enum AccountEvent {
     Recordings(Vec<Message>),
     /// The cached shared files (`AccountCommand::Files`), newest first.
     Files(Vec<SharedFile>),
+    /// The unread messages of the chats asked for (`AccountCommand::Unread`).
+    Unread(Vec<(ConversationId, Vec<Message>)>),
     SearchResults {
         query: String,
         hits: Vec<SearchHit>,

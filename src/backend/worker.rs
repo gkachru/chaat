@@ -18,6 +18,7 @@ mod push_loop;
 mod recordings;
 mod search;
 mod session;
+mod unread;
 mod updates;
 
 use std::collections::HashMap;
@@ -648,6 +649,7 @@ impl Worker {
             AccountCommand::Search(query) => self.search(query),
             AccountCommand::Recordings => self.recordings(),
             AccountCommand::Files => self.files(),
+            AccountCommand::Unread(chats) => self.unread(chats),
         }
     }
 

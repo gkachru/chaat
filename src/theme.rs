@@ -81,6 +81,7 @@ fastframe_icons::icons! {
         FileArchive => "file-archive",
         FileCode => "file-code",
         Folder => "folder",
+        Inbox => "inbox",
         UserPlus => "user-plus",
         UserMinus => "user-minus",
         Image => "image",

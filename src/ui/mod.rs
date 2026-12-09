@@ -387,6 +387,7 @@ fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                 Section::Calls => calls::list(app, ui),
                 Section::Recordings => recordings::list(app, ui),
                 Section::Files => files::list(app, ui),
+                Section::Unread => {}
             }
         });
     let width = response.response.rect.width();
@@ -432,6 +433,7 @@ fn main(app: &mut App, ui: &mut egui::Ui) {
             Section::Calls => calls::show(app, ui),
             Section::Recordings => recordings::show(app, ui),
             Section::Files => files::show(app, ui),
+            Section::Unread => {}
         });
 }
 

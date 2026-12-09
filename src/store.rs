@@ -429,6 +429,26 @@ impl Store {
         Ok(rows.filter_map(|json| from_json(&json.ok()?)).collect())
     }
 
+    /// The newest `limit` messages of a conversation created after `after`
+    /// (exclusive; all when `None`), oldest first. Reads the cache only.
+    pub fn messages_after(
+        &self,
+        conversation: &ConversationId,
+        after: Option<i64>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Message>> {
+        let mut query = self.db.prepare(
+            "SELECT json FROM (SELECT json, created FROM messages
+             WHERE conversation = ?1 AND created > ?2
+             ORDER BY created DESC LIMIT ?3) ORDER BY created ASC",
+        )?;
+        let rows = query.query_map(
+            params![conversation.key(), after.unwrap_or(i64::MIN), limit as i64],
+            |row| row.get::<_, String>(0),
+        )?;
+        Ok(rows.filter_map(|json| from_json(&json.ok()?)).collect())
+    }
+
     /// The newest `limit` cached messages of every conversation created after
     /// `since`, newest first. Reads the cache only. Uses the `created` index.
     pub fn recent_messages(&self, since: i64, limit: usize) -> rusqlite::Result<Vec<Message>> {
@@ -823,6 +843,55 @@ mod tests {
             }),
             ..message(id, created, "Call recorded")
         }
+    }
+
+    fn chat_with_ten_twenty_thirty(store: &mut Store) -> ConversationId {
+        let chat = ConversationId::Chat("19:a@thread.v2".into());
+        let other = ConversationId::Chat("19:b@thread.v2".into());
+        store
+            .save_messages(
+                &chat,
+                &[
+                    message("a", 10, "x"),
+                    message("b", 20, "y"),
+                    message("c", 30, "z"),
+                ],
+            )
+            .unwrap();
+        store
+            .save_messages(&other, &[message("o", 25, "other")])
+            .unwrap();
+        chat
+    }
+
+    #[test]
+    fn messages_after_is_exclusive_and_ordered() {
+        let mut store = Store::in_memory().unwrap();
+        let chat = chat_with_ten_twenty_thirty(&mut store);
+        let ids = |messages: Vec<Message>| -> Vec<String> {
+            messages.into_iter().map(|m| m.id).collect()
+        };
+        assert_eq!(
+            ids(store.messages_after(&chat, Some(15), 50).unwrap()),
+            ["b", "c"]
+        );
+        assert_eq!(
+            ids(store.messages_after(&chat, Some(20), 50).unwrap()),
+            ["c"]
+        );
+        assert_eq!(
+            ids(store.messages_after(&chat, None, 50).unwrap()),
+            ["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn messages_after_keeps_the_newest() {
+        let mut store = Store::in_memory().unwrap();
+        let chat = chat_with_ten_twenty_thirty(&mut store);
+        let got = store.messages_after(&chat, None, 2).unwrap();
+        let ids: Vec<_> = got.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c"]);
     }
 
     #[test]

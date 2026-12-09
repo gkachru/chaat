@@ -936,16 +936,18 @@ pub enum Section {
     Calls,
     Recordings,
     Files,
+    Unread,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Chats,
         Self::Teams,
         Self::Calendar,
         Self::Calls,
         Self::Recordings,
         Self::Files,
+        Self::Unread,
     ];
 
     pub fn label(self) -> &'static str {
@@ -957,6 +959,7 @@ impl Section {
             Self::Calls => "Calls",
             Self::Recordings => "Recordings",
             Self::Files => "Files",
+            Self::Unread => "Unread",
         }
     }
 }

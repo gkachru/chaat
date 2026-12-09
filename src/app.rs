@@ -31,6 +31,9 @@ use crate::settings::Settings;
 use crate::sync::{Resource, Trigger};
 use crate::theme::Palette;
 
+/// How many stale unread chats opening the Unread section may fetch.
+pub const UNREAD_FETCH_LIMIT: usize = 20;
+
 mod actions;
 mod agents;
 mod calls;
@@ -371,6 +374,9 @@ pub struct Account {
     /// The files shared in cached messages for the Files section, newest
     /// first (a local query, see `AccountCommand::Files`).
     pub files: Vec<SharedFile>,
+    /// The unread messages of each unread chat for the Unread section (a
+    /// local query, see `AccountCommand::Unread`).
+    pub unread_messages: HashMap<ConversationId, Vec<Message>>,
     pub photos: HashMap<String, Image>,
     /// Display names Graph left out of system events, looked up by id.
     pub names: HashMap<String, String>,
@@ -469,6 +475,7 @@ impl Account {
             meetings: Vec::new(),
             recordings: Vec::new(),
             files: Vec::new(),
+            unread_messages: HashMap::new(),
             photos: HashMap::new(),
             names: HashMap::new(),
             names_asked: HashSet::new(),
@@ -1232,6 +1239,79 @@ impl App {
         }
     }
 
+    /// Asks the backend for the unread messages of every unread chat of this
+    /// account (a local cache query). Called when the Unread section opens
+    /// and when chats or messages change while it is open.
+    pub(crate) fn refresh_unread(&self) {
+        let me = self.me();
+        let chats: Vec<_> = self
+            .chats
+            .iter()
+            .filter(|chat| !chat.hidden && chat.is_unread(me))
+            .map(|chat| (ConversationId::Chat(chat.id.clone()), chat.last_read))
+            .collect();
+        if !chats.is_empty() {
+            self.send_account(AccountCommand::Unread(chats));
+        }
+    }
+
+    /// Re-queries one chat's unread messages after its messages changed, when
+    /// the Unread section is open and the chat is unread or already listed.
+    pub(crate) fn refresh_unread_chat(&self, conversation: &ConversationId) {
+        if self.section != Section::Unread {
+            return;
+        }
+        let ConversationId::Chat(id) = conversation else {
+            return;
+        };
+        let Some(chat) = self.chat(id) else { return };
+        if chat.hidden
+            || !(chat.is_unread(self.me()) || self.unread_messages.contains_key(conversation))
+        {
+            return;
+        }
+        self.send_account(AccountCommand::Unread(vec![(
+            conversation.clone(),
+            chat.last_read,
+        )]));
+    }
+
+    /// Fetches the newest messages of unread chats whose preview is newer
+    /// than anything the app holds for them, newest preview first, at most
+    /// `UNREAD_FETCH_LIMIT` a visit. Each goes through `Freshness::claim` in
+    /// the backend like any other fetch.
+    fn fetch_stale_unread(&self, trigger: Trigger) {
+        let me = self.me();
+        let mut stale: Vec<(&str, crate::model::Millis)> = self
+            .chats
+            .iter()
+            .filter(|chat| !chat.hidden && chat.is_unread(me))
+            .filter_map(|chat| {
+                let at = chat.preview.as_ref()?.at;
+                let newest = self
+                    .conversations
+                    .get(&ConversationId::Chat(chat.id.clone()))
+                    .and_then(|view| {
+                        view.messages
+                            .iter()
+                            .filter(|m| m.delivery == Delivery::Sent)
+                            .map(|m| m.created)
+                            .max()
+                    });
+                newest
+                    .is_none_or(|newest| at > newest)
+                    .then_some((chat.id.as_str(), at))
+            })
+            .collect();
+        stale.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        for (id, _) in stale.into_iter().take(UNREAD_FETCH_LIMIT) {
+            self.fetch(
+                Resource::Messages(ConversationId::Chat(id.to_owned())),
+                trigger,
+            );
+        }
+    }
+
     /// Asks for the list of the current section only.
     fn fetch_section(&self, trigger: Trigger) {
         match self.section {
@@ -1241,6 +1321,10 @@ impl App {
             Section::Calls => {}
             Section::Recordings => self.send_account(AccountCommand::Recordings),
             Section::Files => self.send_account(AccountCommand::Files),
+            Section::Unread => {
+                self.fetch_stale_unread(trigger);
+                self.refresh_unread();
+            }
         }
     }
 
@@ -1487,7 +1571,12 @@ impl App {
             AccountEvent::Profile(profile) => self.profile = Some(*profile),
             AccountEvent::Granted(granted) => self.handle_granted(granted),
             AccountEvent::ChannelAccess(access) => self.channel_access = access,
-            AccountEvent::Chats { chats, cached } => self.on_chats(chats, cached),
+            AccountEvent::Chats { chats, cached } => {
+                self.on_chats(chats, cached);
+                if self.section == Section::Unread {
+                    self.refresh_unread();
+                }
+            }
             AccountEvent::Teams { teams, .. } => self.handle_teams(teams),
             AccountEvent::Channels { team, channels } => self.handle_channels(team, channels),
             AccountEvent::Messages {
@@ -1496,7 +1585,11 @@ impl App {
                 merge,
                 more,
                 cached,
-            } => self.on_messages(conversation, messages, merge, more, cached),
+            } => {
+                let changed = conversation.clone();
+                self.on_messages(conversation, messages, merge, more, cached);
+                self.refresh_unread_chat(&changed);
+            }
             AccountEvent::Replies {
                 conversation,
                 root,
@@ -1539,6 +1632,7 @@ impl App {
             AccountEvent::Meetings { meetings, .. } => self.meetings = meetings,
             AccountEvent::Recordings(list) => self.recordings = list,
             AccountEvent::Files(list) => self.files = list,
+            AccountEvent::Unread(lists) => self.unread_messages.extend(lists),
             AccountEvent::SearchResults {
                 query,
                 hits,
