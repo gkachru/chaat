@@ -18,6 +18,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Some(Overlay::ImagePreview(uri)) => image_preview(app, ctx, &uri),
         Some(Overlay::AddPeople(chat)) => add_people(app, ctx, &chat),
         Some(Overlay::LeaveChat(chat)) => leave_chat(app, ctx, &chat),
+        Some(Overlay::MarkAllRead(chats)) => mark_all_read(app, ctx, chats),
         None => {}
     }
 }
@@ -872,6 +873,49 @@ fn add_people(app: &mut App, ctx: &egui::Context, chat: &str) {
     app.add_people.selected = selected;
     app.add_people.history_step = history_step;
     app.add_people.history = history;
+    if close {
+        actions.push(Action::CloseOverlay);
+    }
+    app.actions.extend(actions);
+}
+
+/// Asks before the Unread section marks the shown chats read.
+fn mark_all_read(app: &mut App, ctx: &egui::Context, chats: Vec<(usize, String)>) {
+    let palette = app.palette;
+    let mut actions = Vec::new();
+    let count = chats.len();
+    let title = if count == 1 {
+        "Mark 1 chat as read?".to_owned()
+    } else {
+        format!("Mark {count} chats as read?")
+    };
+    let close = modal(palette, ctx, "mark-all-read", 420.0, 120.0, |ui| {
+        Frame::new().inner_margin(Margin::same(22)).show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .font(theme::bold(18.0))
+                    .color(palette.text),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(
+                    "Teams shows them as read on every device. Chats you marked as unread stay unread.",
+                )
+                .color(palette.text),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if widgets::primary_button(ui, &palette, "  Mark read  ").clicked() {
+                    actions.push(Action::MarkAllRead {
+                        chats: chats.clone(),
+                    });
+                }
+                if widgets::secondary_button(ui, &palette, "Cancel").clicked() {
+                    actions.push(Action::CloseOverlay);
+                }
+            });
+        });
+    });
     if close {
         actions.push(Action::CloseOverlay);
     }

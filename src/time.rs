@@ -170,6 +170,11 @@ pub fn span_label(start: Millis, end: Millis, all_day: bool) -> String {
     format!("{} – {}", clock(start), clock(end))
 }
 
+/// The local zone's offset from UTC at `millis`, in milliseconds.
+pub fn local_offset_ms(millis: Millis) -> i64 {
+    local(millis).map_or(0, |z| i64::from(z.offset().seconds()) * 1000)
+}
+
 /// The local midnight starting the day `millis` falls in.
 pub fn start_of_day(millis: Millis) -> Millis {
     local(millis)

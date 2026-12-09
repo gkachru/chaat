@@ -287,6 +287,8 @@ pub enum AccountCommand {
         on: bool,
     },
     MarkRead(String),
+    /// Marks several chats read, five requests at a time.
+    MarkReadMany(Vec<String>),
     /// Hides (`hide`) or unhides a chat for the person.
     HideChat {
         chat: String,

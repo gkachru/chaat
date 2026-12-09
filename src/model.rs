@@ -1145,6 +1145,18 @@ pub enum Action {
     UnhideChat(String),
     MarkChatUnread(String),
     MarkChatRead(String),
+    /// Mark read from an Unread card (account index, chat id). The card stays
+    /// listed, dimmed, until the section is left.
+    MarkUnreadCardRead {
+        account: usize,
+        chat: String,
+    },
+    /// Ask before marking these chats (account index, chat id) read.
+    OpenMarkAllRead(Vec<(usize, String)>),
+    /// Mark these chats (account index, chat id) read, a few at a time.
+    MarkAllRead {
+        chats: Vec<(usize, String)>,
+    },
     PinMessage {
         chat: String,
         message: String,

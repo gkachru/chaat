@@ -1,5 +1,8 @@
 use super::*;
 
+/// How many mark-read requests one batch runs at once.
+const MARK_READ_AT_ONCE: usize = 5;
+
 impl Worker {
     pub(super) fn create_chat(&mut self, others: Vec<String>, topic: Option<String>) {
         let Some(account) = &self.account else { return };
@@ -122,6 +125,38 @@ impl Worker {
         tokio::spawn(async move {
             if let Err(error) = graph.mark_chat_read(&chat, &me, &tenant).await {
                 log::info!("could not mark a chat read: {error}");
+            }
+        });
+    }
+
+    /// Marks several chats read with at most `MARK_READ_AT_ONCE` requests
+    /// running at a time. One failure toast covers the whole batch.
+    pub(super) fn mark_read_many(&mut self, chats: Vec<String>) {
+        let Some(account) = &self.account else { return };
+        let graph = Arc::clone(&account.graph);
+        let out = self.out.clone();
+        let me = account.record.user_id().to_owned();
+        let tenant = account.record.tenant_id.clone();
+        let limit = Arc::new(Semaphore::new(MARK_READ_AT_ONCE));
+        tokio::spawn(async move {
+            let mut tasks = tokio::task::JoinSet::new();
+            for chat in chats {
+                let (graph, limit) = (Arc::clone(&graph), Arc::clone(&limit));
+                let (me, tenant) = (me.clone(), tenant.clone());
+                tasks.spawn(async move {
+                    let _permit = limit.acquire().await.ok();
+                    graph.mark_chat_read(&chat, &me, &tenant).await
+                });
+            }
+            let mut first = None;
+            while let Some(done) = tasks.join_next().await {
+                if let Ok(Err(error)) = done {
+                    log::info!("could not mark a chat read: {error}");
+                    first.get_or_insert(error);
+                }
+            }
+            if let Some(error) = first {
+                out.error("Marking chats read", &error);
             }
         });
     }

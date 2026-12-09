@@ -2,7 +2,7 @@
 
 use super::App;
 use crate::backend::AccountCommand;
-use crate::model::{Chat, Toast, ToastAction, ToastKind};
+use crate::model::{Action, Chat, ConversationId, Toast, ToastAction, ToastKind};
 
 impl App {
     pub(super) fn hide_chat(&mut self, chat: String) {
@@ -67,6 +67,109 @@ impl App {
             return;
         }
         self.mark_read(&chat);
+    }
+
+    /// The Unread section's cards: every unread chat of the accounts shown,
+    /// then the cards marked read this visit that no longer count as unread.
+    pub(crate) fn unread_cards(&self) -> Vec<crate::unread::Card> {
+        let shown: Vec<usize> = if self.unified_view() {
+            (0..self.accounts.len()).collect()
+        } else {
+            vec![self.active]
+        };
+        let mut cards = Vec::new();
+        for &index in &shown {
+            let account = &self.accounts[index];
+            let me = account.me();
+            for chat in account
+                .chats
+                .iter()
+                .filter(|chat| !chat.hidden && chat.is_unread(me))
+            {
+                let messages = account
+                    .unread_messages
+                    .get(&ConversationId::Chat(chat.id.clone()))
+                    .map(|list| {
+                        // Skip what was read since the last query.
+                        list.iter()
+                            .filter(|m| chat.last_read.is_none_or(|read| m.created > read))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let muted = self.settings.notify.muted_chats.contains(&chat.id);
+                cards.extend(crate::unread::Card::build(index, chat, messages, me, muted));
+            }
+        }
+        for kept in &self.unread_view.kept {
+            let listed = cards
+                .iter()
+                .any(|c| c.account == kept.account && c.conversation == kept.conversation);
+            if !listed && shown.contains(&kept.account) {
+                cards.push(kept.clone());
+            }
+        }
+        cards
+    }
+
+    /// Notes that the person read these cards this visit, keeping a copy of
+    /// each so it stays listed, dimmed, until the section is left.
+    fn remember_read_cards(&mut self, chats: &[(usize, String)]) {
+        let cards = self.unread_cards();
+        for (account, chat) in chats {
+            let id = ConversationId::Chat(chat.clone());
+            if let Some(card) = cards
+                .iter()
+                .find(|c| c.account == *account && c.conversation == id)
+                && !self
+                    .unread_view
+                    .kept
+                    .iter()
+                    .any(|k| k.account == *account && k.conversation == id)
+            {
+                self.unread_view.kept.push(card.clone());
+            }
+            self.unread_view.read.insert((*account, chat.clone()));
+        }
+    }
+
+    pub(super) fn apply_mark_unread_card_read(
+        &mut self,
+        account: usize,
+        chat: String,
+        ctx: &egui::Context,
+    ) {
+        self.remember_read_cards(&[(account, chat.clone())]);
+        self.apply_for_account(account, Action::MarkChatRead(chat), ctx);
+    }
+
+    /// Marks the given chats read, one command per account so the worker can
+    /// pace the requests. A chat the person kept unread stays unread.
+    pub(super) fn apply_mark_all_read(&mut self, chats: Vec<(usize, String)>) {
+        self.overlay = None;
+        self.remember_read_cards(&chats);
+        let mut by_account: Vec<(usize, Vec<String>)> = Vec::new();
+        for (account, chat) in chats {
+            if account >= self.accounts.len() {
+                continue;
+            }
+            let needed = self.in_account(account, |app| {
+                app.hidden = false;
+                app.mark_read_locally(&chat)
+            });
+            if !needed {
+                continue;
+            }
+            match by_account.iter_mut().find(|(a, _)| *a == account) {
+                Some((_, list)) => list.push(chat),
+                None => by_account.push((account, vec![chat])),
+            }
+        }
+        for (account, list) in by_account {
+            self.in_account(account, |app| {
+                app.send_account(AccountCommand::MarkReadMany(list))
+            });
+        }
     }
 
     pub(super) fn run_toast_action(&mut self, toast: u64) {

@@ -6,13 +6,12 @@ impl App {
     pub(in crate::app) fn apply_navigate(&mut self, section: Section) {
         self.settings_page = None;
         if self.section != section {
-            self.section = section;
-            if section == Section::Unread {
-                // A fresh visit starts from the cache, not the last one.
-                for account in &mut self.accounts {
-                    account.unread_messages.clear();
-                }
+            if self.section == Section::Unread {
+                // Cards marked read stay listed only for the visit.
+                self.unread_view.read.clear();
+                self.unread_view.kept.clear();
             }
+            self.section = section;
             self.open = match (section, &self.open) {
                 (Section::Chats, Some(open @ ConversationId::Chat(_))) => Some(open.clone()),
                 (Section::Teams, Some(open @ ConversationId::Channel { .. })) => Some(open.clone()),

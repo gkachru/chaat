@@ -46,6 +46,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         Section::Chats => app.unread_chats(),
                         Section::Teams if app.unified_view() => app.total_unread_channels(),
                         Section::Teams => app.unread_channel_count(),
+                        Section::Unread if app.unified_view() => app.total_unread(),
+                        Section::Unread => app.unread_chats(),
                         _ => 0,
                     };
                     let response = item(ui, app, section, badge);

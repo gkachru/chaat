@@ -260,6 +260,8 @@ pub enum Overlay {
     /// Leave a group chat (chat id): a confirmation, or an explanation of the
     /// permission it needs.
     LeaveChat(String),
+    /// Mark these chats (account index, chat id) read: a confirmation.
+    MarkAllRead(Vec<(usize, String)>),
 }
 
 /// The Add people dialog's fields.
@@ -745,6 +747,7 @@ pub struct App {
     pub section: Section,
     /// The Files section's filter and selected file.
     pub files_view: crate::ui::files::FilesView,
+    pub unread_view: crate::ui::unread::UnreadView,
     /// The Recordings section's search, sort and selected recording.
     pub recordings_view: crate::ui::recordings::RecordingsView,
     /// The settings page in place of the sidebar and content, if open.
@@ -962,6 +965,7 @@ impl App {
             retire: Vec::new(),
             section: Section::Chats,
             files_view: Default::default(),
+            unread_view: Default::default(),
             recordings_view: Default::default(),
             settings_page: None,
             last_settings_page: SettingsPage::default(),
@@ -1829,6 +1833,11 @@ impl App {
             Action::UnhideChat(chat) => self.unhide_chat(chat),
             Action::MarkChatUnread(chat) => self.mark_chat_unread(chat),
             Action::MarkChatRead(chat) => self.mark_chat_read(chat),
+            Action::MarkUnreadCardRead { account, chat } => {
+                self.apply_mark_unread_card_read(account, chat, ctx)
+            }
+            Action::OpenMarkAllRead(chats) => self.overlay = Some(Overlay::MarkAllRead(chats)),
+            Action::MarkAllRead { chats } => self.apply_mark_all_read(chats),
             Action::ToastAction(toast) => self.run_toast_action(toast),
             Action::PinMessage { chat, message } => self.pin_message(chat, message),
             Action::UnpinMessage { chat, pin } => self.unpin_message(chat, pin),

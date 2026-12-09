@@ -2285,3 +2285,116 @@ fn opening_unread_fetches_at_most_twenty_stale_chats() {
     assert_eq!(fetched[0], "19:c24", "newest preview first");
     assert_eq!(fetched[19], "19:c05");
 }
+
+fn unread_app_with(ids: &[&str]) -> (App, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+    let (mut app, commands) = app();
+    app.chats = ids
+        .iter()
+        .map(|id| unread_chat(id, 100, Some(50)))
+        .collect();
+    for id in ids {
+        app.unread_messages
+            .insert(ConversationId::Chat((*id).into()), vec![message("x", 60)]);
+    }
+    (app, commands)
+}
+
+fn mark_read_commands(
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut single = Vec::new();
+    let mut many = Vec::new();
+    for command in sent(commands) {
+        match command {
+            Command::Account(AccountCommand::MarkRead(chat)) => single.push(chat),
+            Command::Account(AccountCommand::MarkReadMany(chats)) => many.push(chats),
+            _ => {}
+        }
+    }
+    (single, many)
+}
+
+#[test]
+fn mark_all_read_skips_kept_unread() {
+    let (mut app, mut commands) = unread_app_with(&["19:a", "19:b", "19:c"]);
+    let ctx = egui::Context::default();
+    app.chats[2].marked_unread = true;
+    app.section = Section::Unread;
+    let _ = sent(&mut commands);
+    let chats = ["19:a", "19:b", "19:c"].map(|c| (0, c.to_owned())).to_vec();
+    app.apply(Action::MarkAllRead { chats }, &ctx);
+    let (single, many) = mark_read_commands(&mut commands);
+    assert!(single.is_empty());
+    assert_eq!(many, [["19:a".to_owned(), "19:b".to_owned()]]);
+    // All three cards stay listed, dimmed, after the chats read.
+    assert_eq!(app.unread_view.read.len(), 3);
+    assert_eq!(app.unread_cards().len(), 3);
+    assert!(app.chats[2].marked_unread);
+}
+
+#[test]
+fn mark_all_read_marks_only_the_given_chats() {
+    let (mut app, mut commands) = unread_app_with(&["19:a", "19:b"]);
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::MarkAllRead {
+            chats: vec![(0, "19:a".into())],
+        },
+        &ctx,
+    );
+    let (_, many) = mark_read_commands(&mut commands);
+    assert_eq!(many, [["19:a".to_owned()]]);
+    assert_eq!(app.chats[1].last_read, Some(50));
+    assert!(app.chats[0].last_read.is_some_and(|t| t > 50));
+}
+
+#[test]
+fn marking_a_card_read_keeps_it_listed_until_the_section_is_left() {
+    let (mut app, mut commands) = unread_app_with(&["19:a", "19:b"]);
+    let ctx = egui::Context::default();
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::MarkUnreadCardRead {
+            account: 0,
+            chat: "19:a".into(),
+        },
+        &ctx,
+    );
+    let (single, many) = mark_read_commands(&mut commands);
+    assert_eq!(single, ["19:a"]);
+    assert!(many.is_empty());
+    assert_eq!(app.unread_cards().len(), 2);
+    assert!(app.unread_view.read.contains(&(0, "19:a".to_owned())));
+    app.apply(Action::Navigate(Section::Chats), &ctx);
+    assert!(app.unread_view.read.is_empty());
+    assert_eq!(app.unread_cards().len(), 1);
+}
+
+#[test]
+fn entering_unread_keeps_cached_cards_and_drops_read_messages() {
+    let (mut app, _commands) = unread_app_with(&["19:a"]);
+    let ctx = egui::Context::default();
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    assert_eq!(app.unread_messages.len(), 1);
+    assert_eq!(app.unread_cards().len(), 1);
+    // A message at or before last_read is not shown.
+    app.unread_messages
+        .get_mut(&ConversationId::Chat("19:a".into()))
+        .unwrap()
+        .push(message("old", 40));
+    let card = &app.unread_cards()[0];
+    assert!(card.messages.iter().all(|m| m.created > 50));
+}
+
+#[test]
+fn mark_all_read_is_confirmed_first() {
+    let (mut app, mut commands) = unread_app_with(&["19:a"]);
+    let ctx = egui::Context::default();
+    let _ = sent(&mut commands);
+    app.apply(Action::OpenMarkAllRead(vec![(0, "19:a".into())]), &ctx);
+    assert!(matches!(app.overlay, Some(Overlay::MarkAllRead(_))));
+    let (single, many) = mark_read_commands(&mut commands);
+    assert!(single.is_empty() && many.is_empty());
+}

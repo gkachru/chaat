@@ -261,8 +261,15 @@ impl App {
     }
 
     pub(in crate::app) fn mark_read(&mut self, chat: &str) {
+        if self.mark_read_locally(chat) {
+            self.send_account(AccountCommand::MarkRead(chat.to_owned()));
+        }
+    }
+
+    /// Marks the chat read here and says whether Graph needs telling.
+    pub(in crate::app) fn mark_read_locally(&mut self, chat: &str) -> bool {
         if self.hidden || self.keeps_unread(chat) {
-            return;
+            return false;
         }
         let account = self.id.clone().unwrap_or_default();
         self.urgent.stop(
@@ -271,16 +278,13 @@ impl App {
             crate::time::now(),
         );
         let me = self.me().to_owned();
-        let demo = self.demo;
         let Some(entry) = self.chats.iter_mut().find(|c| c.id == chat) else {
-            return;
+            return false;
         };
         if !entry.is_unread(&me) {
-            return;
+            return false;
         }
         entry.last_read = Some(crate::time::now());
-        if !demo {
-            self.backend.send(AccountCommand::MarkRead(chat.to_owned()));
-        }
+        true
     }
 }

@@ -593,6 +593,7 @@ impl Worker {
                 on,
             } => self.react(conversation, message, emoji, on),
             AccountCommand::MarkRead(chat) => self.mark_read(chat),
+            AccountCommand::MarkReadMany(chats) => self.mark_read_many(chats),
             AccountCommand::HideChat { chat, hide } => self.hide_chat(chat, hide),
             AccountCommand::MarkChatUnread(chat) => self.mark_chat_unread(chat),
             AccountCommand::PinMessage { chat, message } => self.pin_message(chat, message),
