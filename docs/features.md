@@ -98,6 +98,7 @@ Status as of Chaat 0.4.
 | Integrated title bar | Works on Windows; compiled only on Linux | Minimize, maximize and close drawn in Chaat's header, with drag, double-click to maximize and edge resizing (fastframe-titlebar). On by default; "Use Chaat's own title bar" in Settings switches back to the system frame. macOS keeps its native traffic lights |
 | Keyboard shortcuts, ⌘K switcher | Works | ⌘/ lists them |
 | Tray / menu-bar item, keep running | Works | Off by default; with a self-hosted relay, push notifications continue while the window is closed |
+| Unread count and status on the app icon | Windows and Ubuntu; not done on macOS | Windows: a taskbar overlay with the unread chat count, or the active account's status dot when nothing is unread. Ubuntu: the count on the dock icon (`com.canonical.Unity.LauncherEntry` over D-Bus, local only). The tray icon shows the status dot and a tooltip with both. Status is as of Chaat's last fetch. Unit tested; not yet run on a real taskbar or dock. See [notifications.md](notifications.md#taskbar-click-and-reminders) |
 | Desktop notifications | Works on Windows and Linux; not compiled on macOS | notify-rust toasts with Join and Snooze on meeting reminders, a taskbar flash, and "Notify when available" (needs push). Run on Windows, and on Linux in WSL (Debian 13, dunst). See [notifications.md](notifications.md) |
 | Single running instance | Works | fastframe-instance |
 | Performance overlay | Works | ⌘⇧P |

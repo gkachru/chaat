@@ -79,6 +79,17 @@ and Pause.
 
 - **Taskbar**: while Chaat is not focused, a toast also asks the taskbar to
   flash. Turn this off with "Flash the taskbar".
+- **App icon**: as in Teams, the icon shows what is waiting while the window
+  is in the background. On Windows the taskbar button carries a red badge
+  with the number of unread chats across all accounts (up to "9+"), or,
+  when nothing is unread, a dot for the active account's status. On Ubuntu
+  the dock icon shows the unread count (Ubuntu Dock's launcher entry,
+  which takes a count only). With "Keep running" on, the tray icon shows
+  the status dot and its tooltip both. Unread channels are not counted.
+  Your status comes from Chaat's last fetch: it refreshes when you return
+  to the window or a push arrives, and not at all while a live updates
+  plugin is on, so a change made elsewhere can show late. macOS is not
+  done yet.
 - **Click**: clicking a toast brings Chaat forward, switches to the account
   it was for, and opens the chat at that message. Clicking a meeting
   reminder opens the calendar. Notices for a signed-out account are ignored.
