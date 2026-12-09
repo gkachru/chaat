@@ -59,7 +59,7 @@ outlast a meeting you leave early; use **Done** if the bar stays visible.
 Calls started elsewhere can also appear when your presence indicates a call.
 
 A meeting's recording shows in its meeting chat as a card with an **Open**
-button, and the Recordings section (⌘5; Ctrl 5 on Windows and Linux) lists
+button, and the Recordings section (⌘6; Ctrl 6 on Windows and Linux) lists
 the recordings from meeting chats Chaat has loaded. Recordings open in the
 browser, in Teams' own player; see [features](features.md).
 

@@ -8974,6 +8974,8 @@ fn unified_only_leaves_no_gap_under_the_logo() {
 fn unified_only_centres_the_rule_between_logo_and_chats() {
     let mut h = Harness::new();
     h.act(Action::SetUnifiedOnly(true));
+    // The rule is centred against the first section's highlighted tile.
+    h.act(Action::Navigate(Section::ALL[0]));
     h.frames(2);
     let shapes = painted_shapes(&h);
     let separator = shapes
@@ -10318,16 +10320,14 @@ fn unread_mark_all_asks_first() {
     h.click(cancel);
     assert!(h.app.overlay.is_none());
     assert_eq!(total_unread(&h), unread);
-    // Confirm marks them read; the cards stay, dimmed.
+    // Confirm marks them read and the section is all caught up.
     h.click(ring_text_pos(&h, "Mark all read").unwrap());
     h.click(ring_text_pos(&h, "  Mark read  ").unwrap());
     assert!(h.app.overlay.is_none());
     assert_eq!(total_unread(&h), 0);
-    assert!(h.app.unread_view.read.len() >= 2);
-    assert!(
-        !find_text(&h, "On-call").is_empty(),
-        "the card stays listed"
-    );
+    h.frames(2);
+    assert!(find_text(&h, "On-call").is_empty(), "no card stays listed");
+    assert!(!find_text(&h, "You're all caught up").is_empty());
 }
 
 #[test]

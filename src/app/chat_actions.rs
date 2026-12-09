@@ -153,8 +153,9 @@ impl App {
     /// pace the requests. A chat the person kept unread stays unread. The
     /// channels among them are cleared on this device.
     pub(super) fn apply_mark_all_read(&mut self, chats: Vec<(usize, String)>) {
+        // Unlike one card's Mark read, nothing stays dimmed: the person asked
+        // for everything, so the section goes straight to "all caught up".
         self.overlay = None;
-        self.remember_read_cards(&chats);
         let (channels, chats): (Vec<_>, Vec<_>) = chats
             .into_iter()
             .partition(|(account, id)| self.is_unread_channel(*account, id));
@@ -166,7 +167,18 @@ impl App {
             }
             let needed = self.in_account(account, |app| {
                 app.hidden = false;
-                app.mark_read_locally(&chat)
+                // A chat the person marked unread is read too: they asked
+                // for all of them (one card's Mark read does the same).
+                let was_marked = app
+                    .chats
+                    .iter_mut()
+                    .find(|c| c.id == chat)
+                    .is_some_and(|entry| std::mem::take(&mut entry.marked_unread));
+                let unread = app.mark_read_locally(&chat);
+                if was_marked && let Some(entry) = app.chats.iter_mut().find(|c| c.id == chat) {
+                    entry.last_read = Some(crate::time::now());
+                }
+                was_marked || unread
             });
             if !needed {
                 continue;

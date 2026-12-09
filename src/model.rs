@@ -941,13 +941,13 @@ pub enum Section {
 
 impl Section {
     pub const ALL: [Self; 7] = [
+        Self::Unread,
         Self::Chats,
         Self::Teams,
         Self::Calendar,
         Self::Calls,
         Self::Recordings,
         Self::Files,
-        Self::Unread,
     ];
 
     pub fn label(self) -> &'static str {

@@ -135,7 +135,8 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
     // 26 px mark is centred 18 px below the rect's top, which with the 8 px
     // top padding, the 12 px item gap and the separator's 3 px puts 13 px
     // above the mark, between the mark and the rule, and between the rule
-    // and the Chats tile (whose edge reaches 2 px above its rect).
+    // and the first section's tile when highlighted (its edge reaches 2 px
+    // above its rect).
     let unified_only = app.settings.unified_only;
     let height = if unified_only { 29.0 } else { 44.0 };
     let (rect, logo) = ui.allocate_exact_size(vec2(48.0, height), Sense::click());
@@ -296,13 +297,13 @@ fn item(ui: &mut egui::Ui, app: &App, section: Section, badge: usize) -> egui::R
         }
     }
     let shortcut = match section {
-        Section::Chats => "⌘1",
-        Section::Teams => "⌘2",
-        Section::Calendar => "⌘3",
-        Section::Calls => "⌘4",
-        Section::Recordings => "⌘5",
-        Section::Files => "⌘6",
-        Section::Unread => "⌘7",
+        Section::Unread => "⌘1",
+        Section::Chats => "⌘2",
+        Section::Teams => "⌘3",
+        Section::Calendar => "⌘4",
+        Section::Calls => "⌘5",
+        Section::Recordings => "⌘6",
+        Section::Files => "⌘7",
     };
     response
         .on_hover_text(format!("{} ({shortcut})", section.label()))

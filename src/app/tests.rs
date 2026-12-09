@@ -2315,7 +2315,7 @@ fn mark_read_commands(
 }
 
 #[test]
-fn mark_all_read_skips_kept_unread() {
+fn mark_all_read_also_reads_chats_marked_unread_and_leaves_nothing_listed() {
     let (mut app, mut commands) = unread_app_with(&["19:a", "19:b", "19:c"]);
     let ctx = egui::Context::default();
     app.chats[2].marked_unread = true;
@@ -2325,11 +2325,14 @@ fn mark_all_read_skips_kept_unread() {
     app.apply(Action::MarkAllRead { chats }, &ctx);
     let (single, many) = mark_read_commands(&mut commands);
     assert!(single.is_empty());
-    assert_eq!(many, [["19:a".to_owned(), "19:b".to_owned()]]);
-    // All three cards stay listed, dimmed, after the chats read.
-    assert_eq!(app.unread_view.read.len(), 3);
-    assert_eq!(app.unread_cards().len(), 3);
-    assert!(app.chats[2].marked_unread);
+    assert_eq!(
+        many,
+        [["19:a".to_owned(), "19:b".to_owned(), "19:c".to_owned()]]
+    );
+    // Nothing stays dimmed: the section is all caught up.
+    assert!(app.unread_view.read.is_empty());
+    assert!(app.unread_cards().is_empty());
+    assert!(!app.chats[2].marked_unread);
 }
 
 #[test]
@@ -2702,7 +2705,7 @@ fn mark_all_read_clears_channels_and_marks_only_chats_in_graph() {
         c,
         AccountCommand::SaveUnreadChannels(saved) if saved.is_empty()
     )));
-    assert_eq!(app.unread_cards().len(), 3, "all stay listed, dimmed");
+    assert!(app.unread_cards().is_empty(), "all caught up");
 }
 
 #[test]

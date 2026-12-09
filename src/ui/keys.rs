@@ -14,7 +14,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("⌘F", "Find in the open conversation"),
             (
                 "⌘1 – ⌘7",
-                "Chat, Teams, Calendar, Calls, Recordings, Files, Unread",
+                "Unread, Chat, Teams, Calendar, Calls, Recordings, Files",
             ),
             ("Alt ↑ / Alt ↓", "Previous or next conversation"),
             ("⌘N", "New chat"),
@@ -121,13 +121,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             });
         }
         for (key, section) in [
-            (Key::Num1, Section::Chats),
-            (Key::Num2, Section::Teams),
-            (Key::Num3, Section::Calendar),
-            (Key::Num4, Section::Calls),
-            (Key::Num5, Section::Recordings),
-            (Key::Num6, Section::Files),
-            (Key::Num7, Section::Unread),
+            (Key::Num1, Section::Unread),
+            (Key::Num2, Section::Chats),
+            (Key::Num3, Section::Teams),
+            (Key::Num4, Section::Calendar),
+            (Key::Num5, Section::Calls),
+            (Key::Num6, Section::Recordings),
+            (Key::Num7, Section::Files),
         ] {
             if input.consume_key(command, key) {
                 actions.push(Action::Navigate(section));
