@@ -4,7 +4,7 @@
 use super::widgets::{self, PointerControls as _, group, note};
 use crate::app::{App, llm::TOKENS};
 use crate::model::Action;
-use crate::settings::Provider;
+use crate::settings::{MAX_PROMPT_CHARS, Provider};
 use crate::theme;
 
 /// Shown while Chaat waits on the model server.
@@ -217,6 +217,43 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             &palette,
             "Off by default. When on, Chaat asks the model for a summary as unread conversations arrive, instead of waiting for a click.",
         );
+
+        prompt_box(
+            ui,
+            &palette,
+            actions,
+            PromptBox {
+                label: "Summary instructions",
+                digest: false,
+                text: &mut app.llm_ui.summary_prompt,
+                open: &mut app.llm_ui.summary_open,
+                stored: &app.settings.llm.summary_prompt,
+                default: crate::summary::SYSTEM_SUMMARY,
+            },
+        );
+        prompt_box(
+            ui,
+            &palette,
+            actions,
+            PromptBox {
+                label: "Digest instructions",
+                digest: true,
+                text: &mut app.llm_ui.digest_prompt,
+                open: &mut app.llm_ui.digest_open,
+                stored: &app.settings.llm.digest_prompt,
+                default: crate::summary::SYSTEM_DIGEST,
+            },
+        );
+        note(
+            ui,
+            &palette,
+            "Keep the \"- title: sentence\" lines so each line links to its card.",
+        );
+        note(
+            ui,
+            &palette,
+            "Chaat adds the messages after these instructions. A change applies to new requests; summaries already made stay.",
+        );
     }
 
     group(ui, &palette, "Never summarize");
@@ -267,4 +304,85 @@ fn never_list(app: &App) -> Vec<(String, String)> {
             (key.clone(), name)
         })
         .collect()
+}
+
+/// One instruction box of the Summaries group.
+struct PromptBox<'a> {
+    label: &'static str,
+    digest: bool,
+    text: &'a mut String,
+    open: &'a mut bool,
+    /// What is saved: empty when the default applies.
+    stored: &'a str,
+    default: &'static str,
+}
+
+/// A labeled multiline box saved when it loses focus, with a character count
+/// and Reset to default, which is enabled only for a customized text.
+fn prompt_box(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    actions: &mut Vec<Action>,
+    b: PromptBox<'_>,
+) {
+    ui.add_space(6.0);
+    let title = if b.stored.is_empty() {
+        b.label.to_owned()
+    } else {
+        format!("{} (customized)", b.label)
+    };
+    // Not a CollapsingHeader: it animates, and nothing else here may.
+    let mut toggle = false;
+    ui.horizontal(|ui| {
+        let (_, icon) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+        egui::collapsing_header::paint_default_icon(ui, if *b.open { 1.0 } else { 0.0 }, &icon);
+        let label = ui.add(
+            egui::Button::new(egui::RichText::new(title).font(theme::regular(14.0))).frame(false),
+        );
+        toggle = icon.clicked() || label.clicked();
+    });
+    if toggle {
+        *b.open = !*b.open;
+    }
+    if *b.open {
+        ui.indent(b.label, |ui| {
+            let response = ui.add(
+                egui::TextEdit::multiline(b.text)
+                    .font(theme::regular(13.0))
+                    .margin(egui::Margin::symmetric(8, 6))
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(MAX_PROMPT_CHARS),
+            );
+            if response.lost_focus() {
+                let shown = if b.stored.is_empty() {
+                    b.default
+                } else {
+                    b.stored
+                };
+                if b.text.as_str() != shown {
+                    actions.push(Action::SetLlmPrompt {
+                        digest: b.digest,
+                        text: b.text.clone(),
+                    });
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!b.stored.is_empty(), egui::Button::new("Reset to default"))
+                    .clicked()
+                {
+                    actions.push(Action::SetLlmPrompt {
+                        digest: b.digest,
+                        text: String::new(),
+                    });
+                }
+                ui.label(
+                    egui::RichText::new(format!("{} / {MAX_PROMPT_CHARS}", b.text.chars().count()))
+                        .font(theme::regular(12.0))
+                        .color(palette.secondary),
+                );
+            });
+        });
+    }
 }

@@ -23,9 +23,12 @@ pub const MAX_EARLIER: usize = 5;
 /// The most bytes of one conversation's text in the digest request.
 const DIGEST_ITEM_BYTES: usize = 3_000;
 
-const SYSTEM_SUMMARY: &str = "You summarize the unread messages of one Microsoft Teams conversation for the person who has not read them. Write 1 to 3 sentences, or at most 4 short bullets, in the language of the messages. Put first what is asked of the reader: questions to them, requests, deadlines. Then the main points and decisions. Use only what the messages say. Lines under \"Earlier (context)\" are only background. No preamble, no greeting, no mention of these instructions.";
+/// The default instructions of a conversation summary (Settings › AI can
+/// replace them).
+pub const SYSTEM_SUMMARY: &str = "You summarize the unread messages of one Microsoft Teams conversation for the person who has not read them. Write 1 to 3 sentences, or at most 4 short bullets, in the language of the messages. Put first what is asked of the reader: questions to them, requests, deadlines. Then the main points and decisions. Use only what the messages say. Lines under \"Earlier (context)\" are only background. No preamble, no greeting, no mention of these instructions.";
 
-const SYSTEM_DIGEST: &str = "You write a short digest of unread Microsoft Teams conversations for one person. Each block is one conversation with a summary of its unread messages. Write the line \"Needs you\" followed by one line for each conversation that mentions the person, asks them a question or is urgent, then the line \"Everything else\" followed by one line for each other conversation. Write each conversation line as \"- <conversation title>: <one short sentence>\", with the title exactly as given. Leave out a heading that would have no lines. Use the language of the summaries. No preamble, no mention of these instructions.";
+/// The default instructions of the digest.
+pub const SYSTEM_DIGEST: &str = "You write a short digest of unread Microsoft Teams conversations for one person. Each block is one conversation with a summary of its unread messages. Write the line \"Needs you\" followed by one line for each conversation that mentions the person, asks them a question or is urgent, then the line \"Everything else\" followed by one line for each other conversation. Write each conversation line as \"- <conversation title>: <one short sentence>\", with the title exactly as given. Leave out a heading that would have no lines. Use the language of the summaries. No preamble, no mention of these instructions.";
 
 /// Text that must not show in a log or a `Debug` print: a prompt, an
 /// answer, a message.
@@ -292,11 +295,21 @@ fn cut(text: &str, bytes: usize) -> &str {
 /// the earlier messages go first, then the oldest unread ones, and the text
 /// says how many were left out.
 pub fn build(source: &Source) -> Prompt {
+    build_with(source, SYSTEM_SUMMARY)
+}
+
+/// `build` with these instructions; a blank text takes the default.
+pub fn build_with(source: &Source, system: &str) -> Prompt {
+    let system = if system.trim().is_empty() {
+        SYSTEM_SUMMARY
+    } else {
+        system
+    };
     let skip = source.earlier.len().saturating_sub(MAX_EARLIER);
     let earlier: Vec<String> = source.earlier[skip..].iter().map(|m| line(m)).collect();
     let unread: Vec<String> = source.unread.iter().map(|m| line(m)).collect();
     let header = format!("Conversation: {} ({})", scrub(source.title), source.label);
-    let budget = MAX_BYTES.saturating_sub(SYSTEM_SUMMARY.len());
+    let budget = MAX_BYTES.saturating_sub(system.len());
     let mut first_earlier = 0;
     let mut first_unread = 0;
     let user = loop {
@@ -323,7 +336,7 @@ pub fn build(source: &Source) -> Prompt {
         }
     };
     Prompt {
-        system: SYSTEM_SUMMARY.to_owned(),
+        system: system.to_owned(),
         user,
     }
 }
@@ -343,7 +356,17 @@ pub struct DigestItem {
 /// messages of a long conversation). Over `MAX_BYTES` the last
 /// conversations are left out and the text says how many.
 pub fn build_digest(items: &[DigestItem]) -> Prompt {
-    let budget = MAX_BYTES.saturating_sub(SYSTEM_DIGEST.len());
+    build_digest_with(items, SYSTEM_DIGEST)
+}
+
+/// `build_digest` with these instructions; a blank text takes the default.
+pub fn build_digest_with(items: &[DigestItem], system: &str) -> Prompt {
+    let system = if system.trim().is_empty() {
+        SYSTEM_DIGEST
+    } else {
+        system
+    };
+    let budget = MAX_BYTES.saturating_sub(system.len());
     let mut user = String::from("Unread conversations, most important first.\n");
     let mut left_out = 0;
     for (index, item) in items.iter().enumerate() {
@@ -373,7 +396,7 @@ pub fn build_digest(items: &[DigestItem]) -> Prompt {
         user.push_str(&format!("\n({left_out} more {noun} left out)\n"));
     }
     Prompt {
-        system: SYSTEM_DIGEST.to_owned(),
+        system: system.to_owned(),
         user,
     }
 }
@@ -926,6 +949,50 @@ mod tests {
         );
         assert!(prompt.user.contains("m29"), "the newest is kept");
         assert!(!prompt.user.contains("m00 "), "the oldest is gone");
+    }
+
+    #[test]
+    fn custom_instructions_replace_the_default_and_blank_takes_it() {
+        let a = said("1", "Bob", 2_000, "Yes, it passed");
+        let src = source(&[], &[&a]);
+        assert_eq!(build_with(&src, "Be terse.").system, "Be terse.");
+        assert_eq!(build_with(&src, "").system, SYSTEM_SUMMARY);
+        assert_eq!(build_with(&src, "  \n ").system, SYSTEM_SUMMARY);
+        let items = [DigestItem {
+            title: "Room".into(),
+            flagged: false,
+            text: "hello".into(),
+        }];
+        assert_eq!(build_digest_with(&items, "List them.").system, "List them.");
+        assert_eq!(build_digest_with(&items, " ").system, SYSTEM_DIGEST);
+    }
+
+    #[test]
+    fn the_cap_counts_a_long_custom_prompt() {
+        let system = "y".repeat(16_000);
+        let texts: Vec<Message> = (0..30)
+            .map(|n| {
+                said(
+                    &n.to_string(),
+                    "Ada",
+                    n,
+                    &format!("m{n:02} {}", "x".repeat(1_500)),
+                )
+            })
+            .collect();
+        let refs: Vec<&Message> = texts.iter().collect();
+        let long = build_with(&source(&[], &refs), &system);
+        assert!(long.bytes() <= MAX_BYTES, "{}", long.bytes());
+        let short = build(&source(&[], &refs));
+        assert!(long.user.len() < short.user.len());
+        let items: Vec<DigestItem> = (0..20)
+            .map(|n| DigestItem {
+                title: format!("Room {n}"),
+                flagged: false,
+                text: "z".repeat(2_000),
+            })
+            .collect();
+        assert!(build_digest_with(&items, &system).bytes() <= MAX_BYTES);
     }
 
     #[test]

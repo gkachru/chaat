@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use super::App;
 use crate::backend::ServiceCommand;
 use crate::model::{ConversationId, Section};
-use crate::summary::{DigestCard, Private, Target, Unit, build, build_digest, units};
+use crate::summary::{DigestCard, Private, Target, Unit, build_digest_with, build_with, units};
 use crate::unread::Card;
 
 impl App {
@@ -86,7 +86,7 @@ impl App {
         if self.summaries.is_current(&unit.key, &covers) || self.summaries.is_pending(&unit.key) {
             return false;
         }
-        let prompt = build(&unit.source);
+        let prompt = build_with(&unit.source, &self.settings.llm.summary_prompt);
         self.summaries
             .enqueue_card(unit.key.clone(), prompt, covers, model)
     }
@@ -241,8 +241,11 @@ impl App {
             })
             .unwrap_or_default();
         let model = self.settings.llm.model.trim().to_owned();
-        self.summaries
-            .enqueue_digest(build_digest(&items), scope, &model);
+        self.summaries.enqueue_digest(
+            build_digest_with(&items, &self.settings.llm.digest_prompt),
+            scope,
+            &model,
+        );
     }
 
     /// Automatic summaries: with the switch on, the first visible card that

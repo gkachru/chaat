@@ -1385,6 +1385,12 @@ pub enum Action {
         max_tokens: u32,
     },
     SetLlmAuto(bool),
+    /// Settings > AI: the instructions of a summary or, with `digest`, of the
+    /// digest. Empty takes the default.
+    SetLlmPrompt {
+        digest: bool,
+        text: String,
+    },
     /// The model server's API key; `None` removes it.
     SetLlmKey(Option<String>),
     /// Ask the model server for its models.

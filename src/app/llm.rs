@@ -28,6 +28,17 @@ pub struct LlmUi {
     /// The last connection test.
     pub test: Option<Result<(), String>>,
     pub testing: bool,
+    /// The instruction texts being edited; the default shows when none is set.
+    pub summary_prompt: String,
+    pub digest_prompt: String,
+    /// Whether the instruction boxes are unfolded (folded on open).
+    pub summary_open: bool,
+    pub digest_open: bool,
+}
+
+/// The text a box shows: the stored one, or the default when none is set.
+fn shown(stored: &str, default: &str) -> String {
+    if stored.is_empty() { default } else { stored }.to_owned()
 }
 
 impl LlmUi {
@@ -35,6 +46,8 @@ impl LlmUi {
         Self {
             url: settings.base_url.clone(),
             model: settings.model.clone(),
+            summary_prompt: shown(&settings.summary_prompt, crate::summary::SYSTEM_SUMMARY),
+            digest_prompt: shown(&settings.digest_prompt, crate::summary::SYSTEM_DIGEST),
             ..Default::default()
         }
     }
@@ -102,6 +115,34 @@ impl App {
         }
         self.settings.llm.auto_summaries = on;
         self.mark_settings_dirty();
+    }
+
+    /// Saves the instructions of a summary or the digest. Blank or the default
+    /// text stores empty, so the default keeps improving for those who did not
+    /// change it.
+    pub(super) fn set_llm_prompt(&mut self, digest: bool, text: String) {
+        let default = if digest {
+            crate::summary::SYSTEM_DIGEST
+        } else {
+            crate::summary::SYSTEM_SUMMARY
+        };
+        let clean = crate::settings::LlmSettings::clean_prompt(&text, default);
+        let (stored, edit) = if digest {
+            (
+                &mut self.settings.llm.digest_prompt,
+                &mut self.llm_ui.digest_prompt,
+            )
+        } else {
+            (
+                &mut self.settings.llm.summary_prompt,
+                &mut self.llm_ui.summary_prompt,
+            )
+        };
+        *edit = shown(&clean, default);
+        if *stored != clean {
+            *stored = clean;
+            self.mark_settings_dirty();
+        }
     }
 
     pub(super) fn set_llm_key(&mut self, key: Option<String>) {
@@ -244,6 +285,24 @@ mod tests {
         assert!(app.settings.llm.auto_summaries);
         app.set_llm_model("".into());
         assert!(!app.settings.llm.auto_summaries);
+    }
+
+    #[test]
+    fn prompts_are_stored_capped_and_reset_stores_empty() {
+        use crate::summary::{SYSTEM_DIGEST, SYSTEM_SUMMARY};
+        let (mut app, _dir) = app();
+        assert_eq!(app.llm_ui.summary_prompt, SYSTEM_SUMMARY);
+        assert_eq!(app.llm_ui.digest_prompt, SYSTEM_DIGEST);
+        app.set_llm_prompt(false, "Be brief.".into());
+        assert_eq!(app.settings.llm.summary_prompt, "Be brief.");
+        assert_eq!(app.llm_ui.summary_prompt, "Be brief.");
+        app.set_llm_prompt(true, "x".repeat(9_000));
+        assert_eq!(app.settings.llm.digest_prompt.chars().count(), 4_000);
+        app.set_llm_prompt(false, String::new());
+        assert_eq!(app.settings.llm.summary_prompt, "");
+        assert_eq!(app.llm_ui.summary_prompt, SYSTEM_SUMMARY);
+        app.set_llm_prompt(true, SYSTEM_DIGEST.into());
+        assert_eq!(app.settings.llm.digest_prompt, "");
     }
 
     #[test]

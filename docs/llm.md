@@ -36,6 +36,17 @@ addresses that were checked.
   is set. Results are short fixed texts (connection refused, HTTP status,
   model not found); the server's answer is never shown or logged.
 - **Automatic summaries:** off by default and shown only once a model is set.
+- **Summary instructions** and **Digest instructions** (shown once a model
+  is set): the system text that tells the model what to write. Each box shows
+  the default until you change it; the text is saved when the box loses focus,
+  is capped at 4 000 characters, and Reset to default (enabled only for a
+  customized text) stores nothing, so people who never edit a prompt get
+  future improvements. Keep the `- title: sentence` lines in the digest
+  instructions so each line links to its card. A change applies to new
+  requests; summaries already made stay. What stays fixed: Chaat appends the
+  messages after the instructions, the whole request is still capped at
+  24 000 bytes (a long prompt leaves less room for messages), and the
+  request goes only to the local model.
 - **Never summarize:** a per-account list of chats and channels that are
   never summarized. Add one with Never summarize in the right-click menu of
   a chat or of a channel in the Teams tree; Remove it on this page or with

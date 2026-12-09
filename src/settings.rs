@@ -205,7 +205,15 @@ pub struct LlmSettings {
     /// Chats and channels never summarized, by account (`oid.tid`), as
     /// chat IDs and channel thread IDs.
     pub never_summarize: BTreeMap<String, BTreeSet<String>>,
+    /// Instructions of a conversation summary; empty takes the default
+    /// (`summary::SYSTEM_SUMMARY`).
+    pub summary_prompt: String,
+    /// Instructions of the digest; empty takes the default.
+    pub digest_prompt: String,
 }
+
+/// The most characters of an instruction text.
+pub const MAX_PROMPT_CHARS: usize = 4_000;
 
 impl Default for LlmSettings {
     fn default() -> Self {
@@ -218,11 +226,26 @@ impl Default for LlmSettings {
             auto_summaries: false,
             key_set: false,
             never_summarize: BTreeMap::new(),
+            summary_prompt: String::new(),
+            digest_prompt: String::new(),
         }
     }
 }
 
 impl LlmSettings {
+    /// A typed instruction text as it is stored: trimmed, cut to
+    /// `MAX_PROMPT_CHARS`, and empty when blank or the same as `default`.
+    pub fn clean_prompt(text: &str, default: &str) -> String {
+        let text = text.trim();
+        let text: String = text.chars().take(MAX_PROMPT_CHARS).collect();
+        let text = text.trim_end();
+        if text == default {
+            String::new()
+        } else {
+            text.to_owned()
+        }
+    }
+
     /// Whether this conversation of the account may be summarized.
     pub fn may_summarize(&self, account: &str, conversation: &str) -> bool {
         !self
@@ -623,6 +646,28 @@ mod tests {
         {
             assert_eq!(Settings::load(&path), settings);
         }
+    }
+
+    #[test]
+    fn prompts_default_empty_round_trip_and_are_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"llm": {"model": "m"}}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.llm.model, "m");
+        assert!(old.llm.summary_prompt.is_empty() && old.llm.digest_prompt.is_empty());
+        let mut settings = old;
+        settings.llm.summary_prompt = "Be brief.".into();
+        settings.llm.digest_prompt = "List.".into();
+        settings.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert_eq!(back.llm.summary_prompt, "Be brief.");
+        assert_eq!(back.llm.digest_prompt, "List.");
+        let long = "é".repeat(5_000);
+        let cut = LlmSettings::clean_prompt(&long, "d");
+        assert_eq!(cut.chars().count(), MAX_PROMPT_CHARS);
+        assert_eq!(LlmSettings::clean_prompt("  \n", "d"), "");
+        assert_eq!(LlmSettings::clean_prompt("d ", "d"), "");
     }
 
     #[test]

@@ -11477,6 +11477,7 @@ fn the_ai_page_fills_presets_refuses_non_local_addresses_and_gates_automatic_sum
         for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
             let mut h = Harness::new();
             h.size.x = width;
+            h.size.y = 2000.0;
             h.app.settings.theme = theme;
             h.act(Action::ShowSettingsPage(SettingsPage::Ai));
             h.frames(2);
@@ -11541,6 +11542,63 @@ fn the_ai_page_fills_presets_refuses_non_local_addresses_and_gates_automatic_sum
                 never: false,
             });
             assert!(h.app.settings.llm.never_summarize.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_ai_page_edits_the_instructions_and_resets_them() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size.x = width;
+            h.size.y = 2000.0;
+            h.app.settings.theme = theme;
+            h.act(Action::ShowSettingsPage(SettingsPage::Ai));
+            h.frames(6);
+            assert!(
+                !painted_texts(&h)
+                    .iter()
+                    .any(|t| t == "Summary instructions"),
+                "hidden without a model"
+            );
+            h.act(Action::SetLlmModel("llama3".into()));
+            h.frames(3);
+            let texts = painted_texts(&h);
+            assert!(texts.iter().any(|t| t == "Summary instructions"), "{width}");
+            assert!(texts.iter().any(|t| t == "Digest instructions"));
+            assert!(
+                !texts.iter().any(|t| t == "Reset to default"),
+                "folded on open"
+            );
+            h.app.llm_ui.summary_open = true;
+            h.app.llm_ui.digest_open = true;
+            h.frames(3);
+            let texts = painted_texts(&h);
+            assert!(texts.iter().any(|t| t == "Reset to default"), "unfolded");
+            assert!(texts.iter().any(|t| t.starts_with("Keep the")));
+            assert!(
+                h.app.settings.llm.summary_prompt.is_empty(),
+                "the default is not stored"
+            );
+            h.act(Action::SetLlmPrompt {
+                digest: false,
+                text: "Be brief.".into(),
+            });
+            h.frames(3);
+            assert_eq!(h.app.settings.llm.summary_prompt, "Be brief.");
+            assert!(
+                painted_texts(&h)
+                    .iter()
+                    .any(|t| t == "Summary instructions (customized)")
+            );
+            h.act(Action::SetLlmPrompt {
+                digest: false,
+                text: String::new(),
+            });
+            h.frames(3);
+            assert!(h.app.settings.llm.summary_prompt.is_empty());
+            assert_eq!(h.app.llm_ui.summary_prompt, chaat::summary::SYSTEM_SUMMARY);
         }
     }
 }

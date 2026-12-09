@@ -2034,6 +2034,7 @@ impl App {
                 max_tokens,
             } => self.set_llm_params(temperature, max_tokens),
             Action::SetLlmAuto(on) => self.set_llm_auto(on),
+            Action::SetLlmPrompt { digest, text } => self.set_llm_prompt(digest, text),
             Action::SetLlmKey(key) => self.set_llm_key(key),
             Action::SummarizeCard {
                 account,
