@@ -627,8 +627,13 @@ pub fn request_account_photos(app: &mut App, ctx: &egui::Context) {
 /// Makes `rect` drag the window (the custom title bar on macOS), and
 /// double-clicking it zoom as the system setting says.
 pub fn window_drag(ui: &mut Ui, rect: egui::Rect, id: &str) {
+    // A child that takes no room in `ui`: `push_id` would add an empty item
+    // and its spacing, pushing what follows down by the item gap.
     #[cfg(target_os = "macos")]
-    ui.push_id(id, |ui| fastframe_titlebar::drag(ui, rect));
+    fastframe_titlebar::drag(
+        &mut ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect)),
+        rect,
+    );
 
     // Chaat keeps the native frame on Windows and Linux. The shared drag
     // helper only handles those platforms when its drawn title bar is on.
