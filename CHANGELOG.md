@@ -4,6 +4,29 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.10.0 (2026-12-09)
+
+### Added
+
+- Live updates through an optional plugin you install. When a plugin offers
+  them and you approve it in Settings > Plugins, Chaat fetches a chat or
+  channel as soon as the plugin says it changed, with no push relay or
+  tunnel. The plugin passes on IDs only, never message text or names. While
+  it is live for an account, Chaat runs no Graph push for that account.
+- Channels with new posts or replies from other people show in bold with a
+  dot, and their team and the Teams icon in the rail show a count. Opening
+  the channel clears it. This needs a live updates plugin, and is kept only
+  on this computer: Teams has no channel read state Chaat can use.
+
+### Fixed
+
+- A one-on-one chat with a bot is named after the bot instead of "Unknown
+  user".
+- A chat with someone who has since left the organization is named after
+  them instead of "Unknown user".
+- A card's buttons each take their own row, so long titles no longer
+  squeeze the last button into a narrow column.
+
 ## 0.9.3 (2026-12-03)
 
 ### Fixed
