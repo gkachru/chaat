@@ -11542,3 +11542,44 @@ fn the_ai_page_fills_presets_refuses_non_local_addresses_and_gates_automatic_sum
         }
     }
 }
+
+#[test]
+fn waiting_on_the_model_shows_a_turning_spinner_and_why() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = Harness::new();
+        h.app.settings.theme = theme;
+        h.act(Action::ShowSettingsPage(SettingsPage::Ai));
+        // Let start-up settle: the page itself asks for no repaint.
+        h.act(Action::ShowSettingsPage(SettingsPage::General));
+        h.act(Action::ShowSettingsPage(SettingsPage::Ai));
+        h.frames(6);
+        assert!(
+            h.repaint_after > chaat::ui::widgets::SPINNER_FRAME,
+            "settled: {:?}",
+            h.repaint_after
+        );
+        h.app.llm_ui.testing = true;
+        h.frames(2);
+        let texts = painted_texts(&h);
+        assert!(texts.iter().any(|t| t == "Waiting for the model…"));
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with("The first request loads the model"))
+        );
+        assert!(
+            h.repaint_after <= chaat::ui::widgets::SPINNER_FRAME,
+            "the spinner turns: {:?}",
+            h.repaint_after
+        );
+        h.app.llm_ui.testing = false;
+        h.frames(2);
+        let texts = painted_texts(&h);
+        assert!(!texts.iter().any(|t| t == "Waiting for the model…"));
+        assert!(
+            h.repaint_after > chaat::ui::widgets::SPINNER_FRAME,
+            "nothing turns once the wait is over: {:?}",
+            h.repaint_after
+        );
+    }
+}

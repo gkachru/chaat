@@ -7,6 +7,9 @@ use crate::model::Action;
 use crate::settings::Provider;
 use crate::theme;
 
+/// Shown while Chaat waits on the model server.
+const WAIT_NOTE: &str = "The first request loads the model, which can take a minute.";
+
 pub fn page(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     let palette = app.palette;
     note(
@@ -102,7 +105,13 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         {
             actions.push(Action::LoadLlmModels);
         }
+        if app.llm_ui.loading_models {
+            widgets::spinner(ui, palette.secondary, 16.0, "Waiting for the model server");
+        }
     });
+    if app.llm_ui.loading_models {
+        note(ui, &palette, WAIT_NOTE);
+    }
     match &app.llm_ui.models {
         Some(Ok(models)) if models.is_empty() => note(ui, &palette, "The server lists no models."),
         Some(Ok(models)) => {
@@ -167,7 +176,12 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             actions.push(Action::TestLlm);
         }
         if app.llm_ui.testing {
-            widgets::loading(ui, palette.secondary, 16.0);
+            widgets::spinner(ui, palette.secondary, 16.0, "Waiting for the model");
+            ui.label(
+                egui::RichText::new("Waiting for the model…")
+                    .font(theme::regular(13.0))
+                    .color(palette.secondary),
+            );
         }
         match &app.llm_ui.test {
             Some(Ok(())) => {
@@ -187,6 +201,10 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             None => {}
         }
     });
+
+    if app.llm_ui.testing {
+        note(ui, &palette, WAIT_NOTE);
+    }
 
     if !app.settings.llm.model.is_empty() {
         group(ui, &palette, "Summaries");

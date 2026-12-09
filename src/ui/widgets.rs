@@ -32,6 +32,28 @@ pub fn loading(ui: &mut Ui, color: Color32, size: f32) -> Response {
     response.on_hover_text("Loading…")
 }
 
+/// How often [`spinner`] repaints while it shows.
+pub const SPINNER_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The loader icon turning, for a wait on the local model (AGENTS.md allows
+/// this one): it repaints every [`SPINNER_FRAME`] only while it is drawn,
+/// so it stops as soon as the wait ends or the page is left.
+pub fn spinner(ui: &mut Ui, color: Color32, size: f32, hint: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let time = ui.input(|i| i.time);
+        // One turn a second, in 10 steps.
+        let step = (time * 10.0).floor() as f32;
+        let angle = step / 10.0 * std::f32::consts::TAU;
+        Icon::Loader
+            .image(color, size)
+            .rotate(angle, Vec2::splat(0.5))
+            .paint_at(ui, rect);
+        ui.ctx().request_repaint_after(SPINNER_FRAME);
+    }
+    response.on_hover_text(hint.to_owned())
+}
+
 /// A round avatar: the person's photo when Chaat has it, their initials
 /// otherwise, and a presence dot when `presence` is known.
 pub fn avatar(

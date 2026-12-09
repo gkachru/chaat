@@ -170,9 +170,10 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
 - Dense, calm, readable. Use the palette in `theme.rs`, the shared widgets in
   `ui/widgets.rs`, and the type scale (11, 12, 13, 14, 15, 18, 20, 24, 30
   points). Avoid new sizes; each one grows the glyph atlas.
-- Three animations are allowed. The typing dots above the composer repaint
+- Four animations are allowed. The typing dots above the composer repaint
   about 3 times a second, only while a typing line is visible and the window
-  is shown. An inline image that arrives while in view fades in once over
+  is shown. The loader icon turns (`widgets::spinner`, 10 repaints a second)
+  only while Chaat waits on the local model and the spinner is drawn. An inline image that arrives while in view fades in once over
   0.15 s (`rich::IMAGE_FADE`). A message jumped to (quote, pin, search)
   flashes for 2 s (`message::FLASH_HOLD`, `FLASH_FADE`). Nothing else
   animates.
