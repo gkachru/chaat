@@ -57,7 +57,8 @@ Microsoft Graph. These rules are for coding agents and contributors. Follow
   the first enabled, running plugin that offers `chat_events`, and only once
   the person approved the need, may Chaat act on its `chat_event` lines
   (account ID, chat or channel thread ID, channel root post ID, message ID,
-  new or updated; never text, senders or names) and `chat_events_resync`
+  new or updated, whether the signed-in person wrote it; never text,
+  senders or names) and `chat_events_resync`
   (account ID only), and only for accounts the
   plugin lists `chat_events` for. Chaat fetches what a hint names through
   Graph like a push (`Trigger::Push`, the push budget, chats and channels

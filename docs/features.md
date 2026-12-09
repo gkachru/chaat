@@ -53,6 +53,7 @@ Status as of Chaat 0.4.
 | Feature | Status | Notes |
 |---|---|---|
 | Joined teams and their channels (incl. private and shared) | Works | Team.ReadBasic.All, Channel.ReadBasic.All |
+| Unread channels | Through an optional plugin, local only | Graph keeps no read state for channels. With a live updates plugin (`chat_events`), a new post or reply by someone else marks the channel unread: bold with a dot in the Teams tree, a count on its team and on the rail's Teams icon. Opening the channel in Chaat clears it; Teams is not told. Kept in the account's cache across restarts. Posts made while Chaat or the plugin was not running are not counted. Tested headless and with fake input only, not live. See [plugins.md](plugins.md#live-updates) |
 | Channel posts with threaded replies | Works, needs admin consent | ChannelMessage.Read.All. Without it, Chaat explains and offers "Request access" and "Open in Teams". Posts arrive with their replies (`$expand=replies`, which Microsoft documents as up to 200 per post). Expanding a collapsed thread ("N replies from …") loads all of its replies again, up to 1,000, at most once a minute per thread. Tested headless only |
 | New posts and thread replies | Works | ChannelMessage.Send |
 

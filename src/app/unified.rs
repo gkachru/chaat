@@ -176,6 +176,11 @@ impl App {
     pub(crate) fn total_unread(&self) -> usize {
         self.accounts.iter().map(|a| a.unread_chats()).sum()
     }
+
+    /// Unread channels across every account.
+    pub(crate) fn total_unread_channels(&self) -> usize {
+        self.accounts.iter().map(|a| a.unread_channel_count()).sum()
+    }
 }
 
 #[cfg(test)]

@@ -294,10 +294,11 @@ async fn emit_cache(store: &Arc<Mutex<Store>>, out: &Outbox) {
             store.teams().unwrap_or_default(),
             store.channels().unwrap_or_default(),
             store.meetings().unwrap_or_default(),
+            store.unread_channels(),
         )
     })
     .await;
-    let Ok((chats, teams, channels, meetings)) = cached else {
+    let Ok((chats, teams, channels, meetings, unread_channels)) = cached else {
         return;
     };
     out.send(AccountEvent::Chats {
@@ -312,6 +313,9 @@ async fn emit_cache(store: &Arc<Mutex<Store>>, out: &Outbox) {
         team: None,
         channels,
     });
+    if !unread_channels.is_empty() {
+        out.send(AccountEvent::UnreadChannels(unread_channels));
+    }
     out.send(AccountEvent::Meetings {
         meetings,
         cached: true,

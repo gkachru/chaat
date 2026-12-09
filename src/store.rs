@@ -32,6 +32,9 @@ pub struct Store {
     db: Connection,
 }
 
+/// The `meta` key of the channels marked unread.
+const UNREAD_CHANNELS: &str = "unread_channels";
+
 /// The person in a one-on-one chat that names nobody else: its one named
 /// member, if any.
 fn person(chat: &Chat) -> Option<&str> {
@@ -294,6 +297,17 @@ impl Store {
             )
             .optional()
             .map(|json| json.and_then(|json| from_json(&json)))
+    }
+
+    /// The channels marked unread (thread ids), kept in `meta`.
+    pub fn unread_channels(&self) -> Vec<String> {
+        self.meta(UNREAD_CHANNELS)
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_unread_channels(&self, channels: &[String]) -> rusqlite::Result<()> {
+        self.set_meta(UNREAD_CHANNELS, &to_json(&channels))
     }
 
     pub fn upsert_chat(&self, chat: &Chat) -> rusqlite::Result<()> {
@@ -1038,6 +1052,17 @@ mod tests {
         let mut chats = vec![gone_chat];
         store.freshen_previews(&mut chats);
         assert_eq!(chats[0].title("u-me"), "Puneet Mehra");
+    }
+
+    #[test]
+    fn unread_channels_are_kept() {
+        let store = Store::in_memory().unwrap();
+        assert!(store.unread_channels().is_empty());
+        let channels = vec!["19:a@thread.tacv2".to_owned()];
+        store.save_unread_channels(&channels).unwrap();
+        assert_eq!(store.unread_channels(), channels);
+        store.save_unread_channels(&[]).unwrap();
+        assert!(store.unread_channels().is_empty());
     }
 
     #[test]

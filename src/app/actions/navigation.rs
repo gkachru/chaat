@@ -94,6 +94,13 @@ impl App {
 
     pub(in crate::app) fn open_conversation(&mut self, conversation: ConversationId) {
         self.settings_page = None;
+        if let ConversationId::Channel { channel, .. } = &conversation
+            && self.unread_channels.remove(channel)
+        {
+            let unread = self.unread_channels.iter().cloned().collect();
+            self.backend
+                .send(crate::backend::AccountCommand::SaveUnreadChannels(unread));
+        }
         let me = self.me().to_owned();
         self.unread_kept = match &conversation {
             ConversationId::Chat(id) if self.chat(id).is_some_and(|c| c.is_unread(&me)) => {

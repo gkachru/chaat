@@ -519,6 +519,18 @@ impl Worker {
                     self.drafts.push(store, conversation, draft);
                 }
             }
+            AccountCommand::SaveUnreadChannels(channels) => {
+                if let Some(store) = &self.store {
+                    let store = Arc::clone(store);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let store = store.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Err(error) = store.save_unread_channels(&channels) {
+                            log::warn!("could not save unread channels: {error}");
+                        }
+                    })
+                    .await;
+                }
+            }
             AccountCommand::SaveOutbox(entry) => {
                 if let Some(store) = &self.store {
                     let store = Arc::clone(store);

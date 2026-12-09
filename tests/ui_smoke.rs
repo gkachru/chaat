@@ -10104,3 +10104,40 @@ fn the_plugin_page_shows_live_updates_once_allowed() {
         }
     }
 }
+
+/// Channels a live updates plugin marked unread: a count on the team and on
+/// the rail's Teams icon, cleared by opening the channel.
+#[test]
+fn unread_channels_show_on_their_team_and_the_rail() {
+    for width in [480.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = themed(&theme, width);
+            let account = h.app.active;
+            for channel in [
+                "19:eng-desktop@thread.tacv2",
+                "19:eng-incidents@thread.tacv2",
+            ] {
+                h.app.accounts[account]
+                    .unread_channels
+                    .insert(channel.into());
+            }
+            h.app.accounts[account]
+                .expanded_teams
+                .insert("t-eng".into());
+            h.act(Action::Navigate(Section::Teams));
+            h.frames(2);
+            assert!(
+                painted_count(&h, "2") >= 2,
+                "team and rail at {width} in {theme:?}: {:?}",
+                painted_texts(&h)
+            );
+            h.act(Action::OpenConversation(ConversationId::Channel {
+                team: "t-eng".into(),
+                channel: "19:eng-desktop@thread.tacv2".into(),
+            }));
+            h.frames(2);
+            assert_eq!(h.app.accounts[account].unread_channel_count(), 1);
+            assert!(painted_count(&h, "1") >= 2, "{:?}", painted_texts(&h));
+        }
+    }
+}

@@ -281,6 +281,9 @@ pub enum PluginMessage {
         #[serde(default)]
         message: Option<String>,
         kind: String,
+        /// The signed-in person wrote it (sent only when true).
+        #[serde(default)]
+        mine: bool,
     },
     /// The plugin's connection for an account came back after a drop; changes
     /// made meanwhile were not reported.
@@ -1367,8 +1370,17 @@ mod tests {
                 root: Some("1796760846634".into()),
                 message: Some("1796760858000".into()),
                 kind: "new".into(),
+                mine: false,
             })
         );
+    }
+
+    #[test]
+    fn chat_event_mine_fixture_parses() {
+        assert!(matches!(
+            PluginMessage::parse(&fixture("chat_event_mine")),
+            Some(PluginMessage::ChatEvent { mine: true, .. })
+        ));
     }
 
     #[test]

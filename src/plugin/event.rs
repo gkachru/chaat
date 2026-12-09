@@ -128,6 +128,8 @@ pub enum PluginEvent {
         root: Option<String>,
         message: Option<String>,
         new: bool,
+        /// The signed-in person wrote it: it does not mark a channel unread.
+        mine: bool,
     },
     /// Changes for this account may have been missed (the plugin's
     /// connection came back after a drop).
@@ -364,7 +366,9 @@ fn message_event(message: PluginMessage) -> Option<PluginEvent> {
             root,
             message,
             kind,
+            mine,
         } => Some(PluginEvent::ChatEvent {
+            mine,
             account: account_id(&account)?,
             conversation: chat_conversation_id(&conversation)?,
             // A malformed optional id costs the whole line: it is not a
@@ -892,6 +896,7 @@ mod tests {
                 root: Some("17".into()),
                 message: Some("18".into()),
                 new: true,
+                mine: false,
             })
         );
         assert_eq!(
@@ -903,6 +908,7 @@ mod tests {
                 root: None,
                 message: None,
                 new: false,
+                mine: false,
             })
         );
         for bad in [

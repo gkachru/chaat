@@ -70,11 +70,21 @@ impl App {
     /// channel the person has open in this run (so its team is known and
     /// channel reading is allowed). The backend fetches it within the push
     /// budget; a forged line can cause fetches within those limits and
-    /// nothing else.
-    pub(super) fn on_plugin_chat_event(&mut self, plugin: &str, account: &str, conversation: &str) {
+    /// nothing else. `unread`: a new message by someone else, which marks a
+    /// listed channel unread unless it is open.
+    pub(super) fn on_plugin_chat_event(
+        &mut self,
+        plugin: &str,
+        account: &str,
+        conversation: &str,
+        unread: bool,
+    ) {
         let Some(index) = self.chat_events_target(plugin, account) else {
             return;
         };
+        if unread && is_channel_thread(conversation) {
+            self.mark_channel_unread(index, conversation);
+        }
         let target = &self.accounts[index];
         let id = if is_channel_thread(conversation) {
             if !crate::auth::has_scope(&target.granted, crate::auth::CHANNEL_READ_SCOPE) {
@@ -107,6 +117,33 @@ impl App {
         target.backend.send(AccountCommand::ChatChanged(id));
     }
 
+    /// Marks a channel the account lists unread, unless it is the one open
+    /// in that account, and keeps the set in the cache. At most
+    /// `UNREAD_CHANNEL_LIMIT` channels.
+    fn mark_channel_unread(&mut self, index: usize, channel: &str) {
+        let account = &mut self.accounts[index];
+        let listed = account
+            .channels
+            .values()
+            .flatten()
+            .any(|known| known.id == channel);
+        let open = matches!(
+            &account.open,
+            Some(ConversationId::Channel { channel: open, .. }) if open == channel
+        );
+        if !listed
+            || open
+            || account.unread_channels.len() >= UNREAD_CHANNEL_LIMIT
+            || !account.unread_channels.insert(channel.to_owned())
+        {
+            return;
+        }
+        let unread = account.unread_channels.iter().cloned().collect();
+        account
+            .backend
+            .send(AccountCommand::SaveUnreadChannels(unread));
+    }
+
     /// The plugin's connection for an account came back after a drop:
     /// refresh the chat list once, as after missed notices.
     pub(super) fn on_plugin_chat_events_resync(&mut self, plugin: &str, account: &str) {
@@ -127,6 +164,9 @@ impl App {
         self.chat_events_live_for(index).then_some(index)
     }
 }
+
+/// The most channels kept unread for one account.
+const UNREAD_CHANNEL_LIMIT: usize = 1000;
 
 /// Whether a thread id is a team channel's (`@thread.tacv2`, or the older
 /// `@thread.skype`).
@@ -234,7 +274,7 @@ mod tests {
         assert_eq!(app.chat_events_owner(), None);
         app.sync_chat_events();
         assert!(shown(&mut commands).is_empty());
-        app.on_plugin_chat_event("p", ACCOUNT, CHAT);
+        app.on_plugin_chat_event("p", ACCOUNT, CHAT, true);
         assert!(shown(&mut commands).is_empty());
     }
 
@@ -252,7 +292,7 @@ mod tests {
     fn an_unknown_chat_refreshes_only_the_chat_list() {
         let (mut app, mut commands) = events_app(true);
         app.accounts[0].chats.clear();
-        app.on_plugin_chat_event("p", ACCOUNT, CHAT);
+        app.on_plugin_chat_event("p", ACCOUNT, CHAT, true);
         assert_eq!(
             shown(&mut commands),
             [format!("{:?}", AccountCommand::ChatsChanged)]
@@ -275,7 +315,7 @@ mod tests {
     #[test]
     fn a_chat_event_asks_the_account_to_fetch_the_chat() {
         let (mut app, mut commands) = events_app(true);
-        app.on_plugin_chat_event("p", ACCOUNT, CHAT);
+        app.on_plugin_chat_event("p", ACCOUNT, CHAT, true);
         assert_eq!(
             shown(&mut commands),
             [changed(ConversationId::Chat(CHAT.into()))]
@@ -285,10 +325,10 @@ mod tests {
     #[test]
     fn events_from_others_unknown_accounts_or_while_not_live_are_dropped() {
         let (mut app, mut commands) = events_app(true);
-        app.on_plugin_chat_event("other", ACCOUNT, CHAT);
-        app.on_plugin_chat_event("p", "u-x.t9", CHAT);
+        app.on_plugin_chat_event("other", ACCOUNT, CHAT, true);
+        app.on_plugin_chat_event("p", "u-x.t9", CHAT, true);
         set_services(&mut app, &["calls"]);
-        app.on_plugin_chat_event("p", ACCOUNT, CHAT);
+        app.on_plugin_chat_event("p", ACCOUNT, CHAT, true);
         assert!(shown(&mut commands).is_empty());
     }
 
@@ -300,7 +340,7 @@ mod tests {
             channel: CHANNEL.into(),
         };
         // Unknown channel: dropped.
-        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL);
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
         app.accounts[0].channels.insert(
             TEAM.into(),
             vec![Channel {
@@ -311,17 +351,85 @@ mod tests {
         );
         // Known but not opened in this run: dropped.
         app.accounts[0].granted = crate::auth::CHANNEL_READ_SCOPE.into();
-        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL);
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
         app.accounts[0]
             .conversations
             .insert(id.clone(), Default::default());
         // Open, but channel reading not granted: dropped.
         app.accounts[0].granted.clear();
-        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL);
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
         assert!(shown(&mut commands).is_empty());
         app.accounts[0].granted = crate::auth::CHANNEL_READ_SCOPE.into();
-        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL);
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
         assert_eq!(shown(&mut commands), [changed(id)]);
+    }
+
+    fn saved(commands: &mut Commands) -> Vec<Vec<String>> {
+        sent(commands)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Account(AccountCommand::SaveUnreadChannels(channels)) => Some(channels),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Someone else's post marks a listed channel unread, whether or not it
+    /// was ever opened and without channel reading; opening it clears it.
+    #[test]
+    fn a_post_by_someone_else_marks_a_channel_unread_until_opened() {
+        let (mut app, mut commands) = events_app(true);
+        let id = ConversationId::Channel {
+            team: TEAM.into(),
+            channel: CHANNEL.into(),
+        };
+        // Not in the account's channel lists: ignored.
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
+        assert!(app.accounts[0].unread_channels.is_empty());
+        app.accounts[0].channels.insert(
+            TEAM.into(),
+            vec![Channel {
+                id: CHANNEL.into(),
+                team_id: TEAM.into(),
+                ..Default::default()
+            }],
+        );
+        // An edit, or the person's own post: not unread.
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, false);
+        // Another plugin: not heard.
+        app.on_plugin_chat_event("other", ACCOUNT, CHANNEL, true);
+        assert!(app.accounts[0].unread_channels.is_empty());
+        assert!(saved(&mut commands).is_empty());
+
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
+        assert_eq!(
+            saved(&mut commands),
+            [vec![CHANNEL.to_owned()]],
+            "saved once"
+        );
+        assert_eq!(app.accounts[0].unread_channel_count(), 1);
+        assert_eq!(app.accounts[0].team_unread(TEAM), 1);
+
+        app.open_conversation(id);
+        assert_eq!(app.accounts[0].unread_channel_count(), 0);
+        assert_eq!(saved(&mut commands), [Vec::<String>::new()]);
+        // While it is open, new posts do not mark it.
+        app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true);
+        assert!(app.accounts[0].unread_channels.is_empty());
+    }
+
+    #[test]
+    fn unread_channels_from_the_cache_join_the_ones_marked() {
+        let (mut app, _commands) = events_app(true);
+        app.accounts[0]
+            .unread_channels
+            .insert("19:new@thread.tacv2".into());
+        app.handle(
+            crate::backend::AccountEvent::UnreadChannels(vec![CHANNEL.into()]),
+            &egui::Context::default(),
+        );
+        assert_eq!(app.accounts[0].unread_channels.len(), 2);
     }
 
     #[test]

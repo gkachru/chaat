@@ -44,7 +44,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 for team in &account.teams {
                     let expanded = account.expanded_teams.contains(&team.id);
-                    let response = team_row(ui, app, &team.name, expanded);
+                    let unread = account.team_unread(&team.id);
+                    let response = team_row(ui, app, &team.name, expanded, unread);
                     if response.clicked() {
                         let toggle = Action::ToggleTeam(team.id.clone());
                         actions.push(if j == active {
@@ -64,8 +65,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     channel: channel.id.clone(),
                                 };
                                 let selected = j == active && app.open.as_ref() == Some(&id);
-                                let response =
-                                    channel_row(ui, app, &channel.name, channel.kind, selected);
+                                let unread = account.unread_channels.contains(&channel.id);
+                                let response = channel_row(
+                                    ui,
+                                    app,
+                                    &channel.name,
+                                    channel.kind,
+                                    selected,
+                                    unread,
+                                );
                                 if response.clicked() {
                                     if j != active {
                                         actions.push(Action::SwitchAccount(j));
@@ -116,7 +124,14 @@ fn account_header(ui: &mut egui::Ui, app: &App, j: usize) {
     );
 }
 
-fn team_row(ui: &mut egui::Ui, app: &App, name: &str, expanded: bool) -> egui::Response {
+/// A team: its tile and name, and how many of its channels are unread.
+fn team_row(
+    ui: &mut egui::Ui,
+    app: &App,
+    name: &str,
+    expanded: bool,
+    unread: usize,
+) -> egui::Response {
     let palette = &app.palette;
     let (response, inner) = widgets::list_row(ui, palette, 40.0, false, Sense::click());
     if ui.is_rect_visible(response.rect) {
@@ -148,12 +163,21 @@ fn team_row(ui: &mut egui::Ui, app: &App, name: &str, expanded: bool) -> egui::R
             theme::bold(11.0),
             egui::Color32::WHITE,
         );
+        let badge_room = if unread > 0 { 36.0 } else { 0.0 };
+        if unread > 0 {
+            widgets::badge(
+                ui,
+                palette,
+                egui::pos2(inner.right() - 18.0, inner.center().y),
+                unread,
+            );
+        }
         let galley = super::widgets::elided(
             ui,
             name,
             theme::semibold(14.0),
             palette.text,
-            inner.right() - tile.right() - 16.0,
+            inner.right() - tile.right() - 16.0 - badge_room,
         );
         ui.painter().galley(
             egui::pos2(
@@ -173,6 +197,7 @@ fn channel_row(
     name: &str,
     kind: ChannelKind,
     selected: bool,
+    unread: bool,
 ) -> egui::Response {
     let palette = &app.palette;
     let width = ui.available_width();
@@ -210,20 +235,28 @@ fn channel_row(
                 egui::Vec2::splat(14.0),
             ),
         );
+        // Unread: bold and bright with a dot, like an unread chat.
+        if unread {
+            ui.painter().circle_filled(
+                egui::pos2(inner.right() - 12.0, inner.center().y),
+                4.5,
+                palette.accent,
+            );
+        }
         let galley = super::widgets::elided(
             ui,
             name,
-            if selected {
+            if selected || unread {
                 theme::semibold(13.0)
             } else {
                 theme::regular(13.0)
             },
-            if selected {
+            if selected || unread {
                 palette.text
             } else {
                 palette.secondary
             },
-            inner.width() - 40.0,
+            inner.width() - if unread { 60.0 } else { 40.0 },
         );
         ui.painter().galley(
             egui::pos2(

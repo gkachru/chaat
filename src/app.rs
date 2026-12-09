@@ -388,6 +388,10 @@ pub struct Account {
     /// Whether this account's backend was last told a plugin's live updates
     /// are live for it (`AccountCommand::ChatEventsLive`).
     pub chat_events_live: bool,
+    /// Channels (thread ids) with a post or reply by someone else since the
+    /// person last opened them, from a live updates plugin. Local only:
+    /// Graph keeps no read state for channels.
+    pub unread_channels: std::collections::BTreeSet<String>,
 
     pub open: Option<ConversationId>,
     /// People being added to group chats, shown as "Adding…": (chat id, user id).
@@ -473,6 +477,7 @@ impl Account {
             typing: crate::typing::TypingState::default(),
             receipts: crate::receipts::ReceiptsState::default(),
             chat_events_live: false,
+            unread_channels: Default::default(),
             open: None,
             adding: BTreeSet::new(),
             leaving: HashMap::new(),
@@ -582,6 +587,25 @@ impl Account {
 
     pub fn conversation(&self, id: &ConversationId) -> Option<&Conversation> {
         self.conversations.get(id)
+    }
+
+    /// Channels marked unread that the account still lists.
+    pub fn unread_channel_count(&self) -> usize {
+        self.channels
+            .values()
+            .flatten()
+            .filter(|channel| self.unread_channels.contains(&channel.id))
+            .count()
+    }
+
+    /// Channels of one team marked unread.
+    pub fn team_unread(&self, team: &str) -> usize {
+        self.channels.get(team).map_or(0, |channels| {
+            channels
+                .iter()
+                .filter(|channel| self.unread_channels.contains(&channel.id))
+                .count()
+        })
     }
 
     pub fn unread_chats(&self) -> usize {
@@ -1488,6 +1512,7 @@ impl App {
             }
             AccountEvent::PushPresence(follow) => self.push_presence = follow,
             AccountEvent::Restored { drafts, outbox } => self.on_restored(drafts, outbox),
+            AccountEvent::UnreadChannels(channels) => self.unread_channels.extend(channels),
             AccountEvent::ConversationHits {
                 conversation,
                 query,

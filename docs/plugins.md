@@ -623,7 +623,7 @@ itself through Graph. Two messages:
 
 | Direction | Message | Fields and rules |
 |---|---|---|
-| Plugin to Chaat | `chat_event` | `account`: one of Chaat's account IDs. `conversation`: a chat or channel thread ID (`19:…@…`, letters, digits and `: @ . _ -`, at most 256 characters). `root` (optional): for a channel, the ID of the post the message belongs to. `message` (optional): the message ID. Both IDs are 1 to 32 digits. `kind`: `new` or `updated` (an edit, delete or reaction). Anything else drops the line |
+| Plugin to Chaat | `chat_event` | `account`: one of Chaat's account IDs. `conversation`: a chat or channel thread ID (`19:…@…`, letters, digits and `: @ . _ -`, at most 256 characters). `root` (optional): for a channel, the ID of the post the message belongs to. `message` (optional): the message ID. Both IDs are 1 to 32 digits. `kind`: `new` or `updated` (an edit, delete or reaction). `mine` (optional, default false): the signed-in person wrote the message; within a burst, true only if every message was. Anything else drops the line |
 | Plugin to Chaat | `chat_events_resync` | `account`. The plugin's source came back after a drop, so changes made meanwhile were not reported. Chaat refreshes the account's chat list once |
 
 Fixture:
@@ -655,6 +655,14 @@ Rules:
   `sync::Freshness` with `Trigger::Push` and the push budget (a burst of 20,
   then 2 a second), so a forged line can cause fetches within those limits
   and nothing else.
+- A `new` hint without `mine` for a channel the account lists marks that
+  channel unread, unless it is the channel open in Chaat; no fetch and no
+  channel reading permission are needed. The Teams tree shows unread
+  channels in bold with a dot, a count on each team, and a count of unread
+  channels on the rail's Teams icon. Opening the channel clears it. Graph
+  keeps no read state for channels, so this is local to Chaat: it is kept in
+  the account's cache (at most 1,000 channels) and never reaches Teams.
+  Posts made while Chaat or the plugin was not running are not known.
 - Chaat never sends the plugin anything for this need, and never logs hints.
 - A plugin should send one line per conversation at a time, not one per
   Teams event, and keep the newest change of a burst rather than drop it:
@@ -837,7 +845,7 @@ order does not matter). The agent messages Chaat sends (`agent_result`,
 | Plugin to Chaat | `agent_query` | `agent_query.json` |
 | Plugin to Chaat | `agent_propose` | `agent_propose.json` |
 | Plugin to Chaat | `typing` | `typing.json` (and `ready_typing.json`, a `ready` with the typing, read receipts and live updates capabilities, their needs and four options) |
-| Plugin to Chaat | `chat_event` | `chat_event.json` |
+| Plugin to Chaat | `chat_event` | `chat_event.json`, `chat_event_mine.json` |
 | Plugin to Chaat | `chat_events_resync` | `chat_events_resync.json` |
 
 ## A minimal exchange

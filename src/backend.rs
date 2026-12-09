@@ -229,6 +229,8 @@ pub enum AccountCommand {
     },
     /// Keeps a message until Graph confirms it, so a restart can resend it.
     SaveOutbox(crate::outbox::OutboxEntry),
+    /// Keeps the channels marked unread (thread ids) in the local cache.
+    SaveUnreadChannels(Vec<String>),
     /// Forgets an unsent message (by its local id).
     DropOutbox(String),
     /// Sends a kept message again after a restart, once the conversation's
@@ -469,6 +471,9 @@ pub enum AccountEvent {
         local_id: String,
         reason: String,
     },
+    /// The channels marked unread before the last exit (thread ids), once
+    /// per account start, after the cached channels.
+    UnreadChannels(Vec<String>),
     /// Drafts and unconfirmed messages saved before the last exit, once per
     /// account start, after the cached chats.
     Restored {
