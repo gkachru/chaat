@@ -367,6 +367,10 @@ fn clear_filters(filter: &mut Filter) {
 }
 
 /// The sidebar: search, summary, then the filter row.
+/// The short note at the bottom of the sidebar, and its tooltip.
+const NOTE: &str = "Shows messages Chaat has loaded. Channels need live updates.";
+const NOTE_DETAIL: &str = "Opening this section loads the newest messages of chats that changed. A channel shows its new posts when a live updates plugin reported them.";
+
 pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let snoozed = app.snoozed_cards().len();
@@ -462,16 +466,35 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let now = crate::time::now();
     let mut pick = None;
     let mut toggle_muted = false;
+    // The note sits at the very bottom of the sidebar, under the list.
+    let note = ui.painter().layout(
+        NOTE.to_owned(),
+        theme::regular(12.0),
+        palette.dim,
+        (ui.available_width() - 20.0).max(1.0),
+    );
+    let note_height = note.size().y + 16.0;
     egui::ScrollArea::vertical()
         .id_salt("unread-list")
         .auto_shrink([false, false])
+        .max_height((ui.available_height() - note_height).max(0.0))
         .show(ui, |ui| {
             let view = &app.unread_view;
             let row = |ui: &mut egui::Ui, card: &Card| -> bool {
                 let selected = view.selected == Some((card.account, card.conversation.clone()));
-                let read = view.read.contains(&(card.account, chat_id(card).to_owned()));
-                list_item(ui, &palette, card, looks.get(card.account), selected, read, now)
-                    .clicked()
+                let read = view
+                    .read
+                    .contains(&(card.account, chat_id(card).to_owned()));
+                list_item(
+                    ui,
+                    &palette,
+                    card,
+                    looks.get(card.account),
+                    selected,
+                    read,
+                    now,
+                )
+                .clicked()
             };
             for card in &loud {
                 if row(ui, card) {
@@ -518,21 +541,20 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
-            ui.add_space(8.0);
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(10, 0))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(
-                                "Chaat shows the unread messages it has loaded. Opening this section loads the newest ones for chats that changed. A channel shows its new posts when a live updates plugin reported them.",
-                            )
-                            .font(theme::regular(12.0))
-                            .color(palette.dim),
-                        )
-                        .wrap(),
-                    );
-                });
+        });
+    ui.add_space(8.0);
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(10, 0))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(NOTE)
+                        .font(theme::regular(12.0))
+                        .color(palette.dim),
+                )
+                .wrap(),
+            )
+            .on_hover_text(NOTE_DETAIL);
         });
     if toggle_muted {
         app.unread_view.muted_open = !app.unread_view.muted_open;
