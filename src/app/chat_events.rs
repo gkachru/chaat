@@ -435,11 +435,11 @@ mod tests {
             [vec![CHANNEL.to_owned()]],
             "saved once"
         );
-        assert_eq!(app.accounts[0].unread_channel_count(), 1);
-        assert_eq!(app.accounts[0].team_unread(TEAM), 1);
+        assert_eq!(app.accounts[0].unread_channel_count(&Default::default()), 1);
+        assert_eq!(app.accounts[0].team_unread(TEAM, &Default::default()), 1);
 
         app.open_conversation(id);
-        assert_eq!(app.accounts[0].unread_channel_count(), 0);
+        assert_eq!(app.accounts[0].unread_channel_count(&Default::default()), 0);
         assert_eq!(saved(&mut commands), [Vec::<String>::new()]);
         // While it is open, new posts do not mark it.
         app.on_plugin_chat_event("p", ACCOUNT, CHANNEL, true, (None, None));

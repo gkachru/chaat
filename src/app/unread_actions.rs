@@ -48,7 +48,11 @@ impl App {
         if !any {
             return 0;
         }
-        self.snoozed_cards().len()
+        // Muted channels are not in the badge, so they are not taken off it.
+        self.snoozed_cards()
+            .iter()
+            .filter(|(card, _)| !(card.conversation.is_channel() && card.muted))
+            .count()
     }
 
     /// Asks egui to wake once, when the next snooze ends, so the card shows

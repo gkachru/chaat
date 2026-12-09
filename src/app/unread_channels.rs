@@ -25,14 +25,16 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 let seen = posts.iter().map(|p| p.at).max().unwrap_or(0);
-                Some(Card::channel(
+                let mut card = Card::channel(
                     index,
                     conversation.clone(),
                     account.title_of(&conversation),
                     threads,
                     seen,
                     me,
-                ))
+                );
+                card.muted = self.settings.notify.muted_channels.contains(channel);
+                Some(card)
             })
             .collect()
     }

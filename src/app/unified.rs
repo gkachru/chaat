@@ -179,7 +179,11 @@ impl App {
 
     /// Unread channels across every account.
     pub(crate) fn total_unread_channels(&self) -> usize {
-        self.accounts.iter().map(|a| a.unread_channel_count()).sum()
+        let muted = &self.settings.notify.muted_channels;
+        self.accounts
+            .iter()
+            .map(|a| a.unread_channel_count(muted))
+            .sum()
     }
 }
 

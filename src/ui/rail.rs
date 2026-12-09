@@ -40,17 +40,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 accounts(app, ui);
                 ui.separator();
+                let muted = &app.settings.notify.muted_channels;
                 for section in Section::ALL {
                     let badge = match section {
                         Section::Chats if app.unified_view() => app.total_unread(),
                         Section::Chats => app.unread_chats(),
                         Section::Teams if app.unified_view() => app.total_unread_channels(),
-                        Section::Teams => app.unread_channel_count(),
+                        Section::Teams => app.unread_channel_count(muted),
                         // Snoozed cards are left out until they wake.
                         Section::Unread if app.unified_view() => (app.total_unread()
                             + app.total_unread_channels())
                         .saturating_sub(app.snoozed_unread()),
-                        Section::Unread => (app.unread_chats() + app.unread_channel_count())
+                        Section::Unread => (app.unread_chats() + app.unread_channel_count(muted))
                             .saturating_sub(app.snoozed_unread()),
                         _ => 0,
                     };

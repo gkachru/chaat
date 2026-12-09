@@ -827,7 +827,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 };
                 let label = format!("Muted ({})", muted.len());
                 let response = widgets::pill(ui, &palette, icon, &label, false)
-                    .on_hover_text("Chats you muted, last");
+                    .on_hover_text("Chats and channels you muted, last");
                 if response.clicked() {
                     toggle_muted = true;
                 }

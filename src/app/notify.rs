@@ -77,11 +77,14 @@ impl App {
         };
         Incoming {
             kind,
-            muted: self
-                .settings
-                .notify
-                .muted_chats
-                .contains(&conversation_key(conversation)),
+            muted: {
+                let key = conversation_key(conversation);
+                let notify = &self.settings.notify;
+                match conversation {
+                    ConversationId::Chat(_) => notify.muted_chats.contains(&key),
+                    ConversationId::Channel { .. } => notify.muted_channels.contains(&key),
+                }
+            },
             mentions_me: item.mentions_me,
             urgent: item.urgent,
             participated,
@@ -464,6 +467,18 @@ impl App {
             list.insert(chat)
         } else {
             list.remove(&chat)
+        };
+        if changed {
+            self.mark_settings_dirty();
+        }
+    }
+
+    pub(super) fn mute_channel(&mut self, channel: String, muted: bool) {
+        let list = &mut self.settings.notify.muted_channels;
+        let changed = if muted {
+            list.insert(channel)
+        } else {
+            list.remove(&channel)
         };
         if changed {
             self.mark_settings_dirty();
@@ -996,6 +1011,40 @@ mod tests {
         assert!(app.desktop.recorded().is_empty());
         app.apply(Action::MuteChat(LAUNCH.into(), false), &ctx);
         assert!(app.settings.notify.muted_chats.is_empty());
+    }
+
+    #[test]
+    fn mute_channel_action_saves_settings_and_silences_posts_not_mentions() {
+        let (mut app, _dir) = demo();
+        let ctx = egui::Context::default();
+        let channel = ConversationId::Channel {
+            team: "t-eng".into(),
+            channel: "19:c@thread.tacv2".into(),
+        };
+        app.settings_dirty = false;
+        app.apply(Action::MuteChannel("19:c@thread.tacv2".into(), true), &ctx);
+        assert!(
+            app.settings
+                .notify
+                .muted_channels
+                .contains("19:c@thread.tacv2")
+        );
+        assert!(app.settings.notify.muted_chats.is_empty());
+        assert!(app.settings_dirty);
+        app.notify_batch(&channel, vec![item("a", 1)]);
+        assert!(
+            app.desktop.recorded().is_empty(),
+            "a muted channel is quiet"
+        );
+        // A mention gets through, as it does in a muted chat.
+        let mut mention = item("b", 2);
+        mention.mentions_me = true;
+        app.notify_batch(&channel, vec![mention]);
+        assert_eq!(app.desktop.recorded().len(), 1);
+        app.apply(Action::MuteChannel("19:c@thread.tacv2".into(), false), &ctx);
+        assert!(app.settings.notify.muted_channels.is_empty());
+        app.notify_batch(&channel, vec![item("c", 3)]);
+        assert_eq!(app.desktop.recorded().len(), 2);
     }
 
     #[test]

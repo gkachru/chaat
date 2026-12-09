@@ -788,6 +788,16 @@ pub fn highlight_color(palette: &Palette) -> egui::Color32 {
 /// One entry in a menu (a message's More menu, a chat's menu, the people
 /// panel): a full width row that lights up under the pointer. Returns whether
 /// it was clicked.
+/// The icon and wording of the mute entry of a chat's or channel's menu,
+/// by whether it is muted now.
+pub fn mute_item_look(muted: bool) -> (Icon, &'static str) {
+    if muted {
+        (Icon::Bell, "Unmute notifications")
+    } else {
+        (Icon::BellOff, "Mute notifications")
+    }
+}
+
 pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, text: &str) -> bool {
     let text_width = ui
         .painter()

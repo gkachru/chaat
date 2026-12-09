@@ -35,7 +35,7 @@ this order:
    call open.
 8. **Mentions**: a message that mentions you notifies. "Everyone" mentions
    count. A mention also gets through a local mute.
-9. **Muted chat**: no notification.
+9. **Muted chat or channel**: no notification.
 10. **Chat type**:
    - One-on-one chats and channels always notify.
    - Group chats follow "Group chats": All messages or Mentions only.
@@ -66,6 +66,14 @@ survives a restart. Urgent messages do not get through a pause.
 undo) mutes that chat on this device only. It does not sync with Teams, and
 Chaat cannot read Teams' own mute settings. A muted chat shows a small muted
 bell in the list. Mentions and urgent messages still notify.
+
+Channels mute the same way: "Mute notifications" in a channel's right-click
+menu in the Teams tree, or in the More menu of the channel header. A muted
+channel's posts and replies raise no notification. It is still tracked as
+unread, but drawn dimmed with a muted bell in the tree, and left out of the
+team's count, the rail's Teams and Unread badges and the taskbar count. In the
+Unread section its card goes under Muted. Mentions and urgent messages still
+notify, as in a muted chat. Local only, like chat mute.
 
 ## Urgent messages
 

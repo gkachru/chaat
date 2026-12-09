@@ -2520,7 +2520,7 @@ fn a_channel_card_comes_from_cached_posts_grouped_by_thread() {
     assert!(card.threads[1].root_new);
     let ids: Vec<_> = card.messages.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["101", "102", "200"]);
-    assert_eq!(app.unread_channel_count(), 1);
+    assert_eq!(app.unread_channel_count(&Default::default()), 1);
 }
 
 #[test]
@@ -2712,7 +2712,31 @@ fn mark_all_read_clears_channels_and_marks_only_chats_in_graph() {
 fn the_rail_count_adds_unread_channels_to_chats() {
     let (mut app, _commands) = unread_channels_app(2);
     app.chats = vec![unread_chat("19:a", 100, Some(50))];
-    assert_eq!(app.unread_chats() + app.unread_channel_count(), 3);
+    assert_eq!(
+        app.unread_chats() + app.unread_channel_count(&Default::default()),
+        3
+    );
+}
+
+#[test]
+fn a_muted_channel_leaves_the_counts_and_sorts_under_muted() {
+    let (mut app, _commands) = unread_channels_app(2);
+    app.settings.notify.muted_channels.insert(channel_id(0));
+    let muted = app.settings.notify.muted_channels.clone();
+    assert_eq!(app.unread_channel_count(&muted), 1);
+    assert_eq!(app.team_unread(TEAM, &muted), 1);
+    assert_eq!(app.total_unread_channels(), 1);
+    // Still tracked as unread.
+    assert!(app.unread_channels.contains_key(&channel_id(0)));
+    let cards = app.unread_cards();
+    let card = |n: usize| cards.iter().find(|c| c.id() == channel_id(n)).unwrap();
+    assert!(card(0).muted);
+    assert!(!card(1).muted);
+    // Alt Shift Down skips the muted card.
+    let next = app.next_unread_card().expect("the other channel");
+    assert_eq!(next.id(), channel_id(1));
+    app.unread_channels.remove(&channel_id(1));
+    assert!(app.next_unread_card().is_none());
 }
 
 // -- Acting from an Unread card ------------------------------------------------

@@ -360,11 +360,7 @@ fn menu(
         ui.close();
     }
     let muted = is_muted(app, chat);
-    let (icon, label) = if muted {
-        (Icon::Bell, "Unmute notifications")
-    } else {
-        (Icon::BellOff, "Mute notifications")
-    };
+    let (icon, label) = widgets::mute_item_look(muted);
     if widgets::menu_item(ui, palette, icon, label) {
         actions.push(Action::MuteChat(chat.id.clone(), !muted));
         ui.close();

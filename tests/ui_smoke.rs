@@ -10193,8 +10193,92 @@ fn unread_channels_show_on_their_team_and_the_rail() {
                 channel: "19:eng-desktop@thread.tacv2".into(),
             }));
             h.frames(2);
-            assert_eq!(h.app.accounts[account].unread_channel_count(), 1);
+            assert_eq!(
+                h.app.accounts[account].unread_channel_count(&Default::default()),
+                1
+            );
             assert!(painted_count(&h, "1") >= 2, "{:?}", painted_texts(&h));
+        }
+    }
+}
+
+/// Muting a channel: the Teams tree's right-click menu and the channel
+/// header's More menu offer it, and a muted channel is drawn dimmed, without
+/// bold or count.
+#[test]
+fn a_channel_can_be_muted_from_the_tree_and_the_header() {
+    let desktop = ConversationId::Channel {
+        team: "t-eng".into(),
+        channel: DESKTOP_CHANNEL.into(),
+    };
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = themed(&theme, width);
+            let account = h.app.active;
+            h.app.accounts[account]
+                .unread_channels
+                .insert(DESKTOP_CHANNEL.into(), Vec::new());
+            h.app.accounts[account]
+                .expanded_teams
+                .insert("t-eng".into());
+            h.act(Action::Navigate(Section::Teams));
+            h.frames(2);
+            let color_of = |h: &Harness| {
+                let text = find_text(h, "Desktop clients");
+                text.first().unwrap().galley.job.sections[0].format.color
+            };
+            let font_of = |h: &Harness| {
+                let text = find_text(h, "Desktop clients");
+                text.first().unwrap().galley.job.sections[0]
+                    .format
+                    .font_id
+                    .clone()
+            };
+            let palette = h.app.palette;
+            // Unread: bright and semibold.
+            assert_eq!(color_of(&h), palette.text, "{theme:?} {width}");
+            let unread_font = font_of(&h);
+            // The tree's right-click menu.
+            right_click_on(&mut h, "Desktop clients");
+            assert!(
+                !find_text(&h, "Mute notifications").is_empty(),
+                "{theme:?} {width}: {:?}",
+                painted_texts(&h)
+            );
+            let pos = ring_text_pos(&h, "Mute notifications").unwrap();
+            let actions = captured_click(&mut h, pos);
+            assert!(
+                actions.contains(&Action::MuteChannel(DESKTOP_CHANNEL.into(), true)),
+                "{actions:?}"
+            );
+            h.act(Action::MuteChannel(DESKTOP_CHANNEL.into(), true));
+            h.frames(3);
+            // Muted: dimmed, not bold, still tracked unread.
+            assert_eq!(color_of(&h), palette.dim, "{theme:?} {width}");
+            assert_ne!(font_of(&h), unread_font);
+            assert!(
+                h.app.accounts[account]
+                    .unread_channels
+                    .contains_key(DESKTOP_CHANNEL)
+            );
+            right_click_on(&mut h, "Desktop clients");
+            assert!(!find_text(&h, "Unmute notifications").is_empty());
+            let pos = ring_text_pos(&h, "Unmute notifications").unwrap();
+            let actions = captured_click(&mut h, pos);
+            assert!(actions.contains(&Action::MuteChannel(DESKTOP_CHANNEL.into(), false)));
+            // The header's menu, in the open channel.
+            h.act(Action::OpenConversation(desktop.clone()));
+            h.frames(8);
+            egui::Popup::toggle_id(&h.ctx, chaat::ui::agents::menu_id(&desktop));
+            h.frames(3);
+            assert!(
+                !find_text(&h, "Unmute notifications").is_empty(),
+                "header {theme:?} {width}: {:?}",
+                painted_texts(&h)
+            );
+            let pos = ring_text_pos(&h, "Unmute notifications").unwrap();
+            let actions = captured_click(&mut h, pos);
+            assert!(actions.contains(&Action::MuteChannel(DESKTOP_CHANNEL.into(), false)));
         }
     }
 }
@@ -10753,6 +10837,31 @@ fn unread_sidebar_folds_muted_chats_like_the_main_pane() {
     h.click(head + egui::vec2(4.0, 6.0));
     assert!(h.app.unread_view.muted_open);
     assert_eq!(find_text(&h, "On-call").len(), 2);
+}
+
+#[test]
+fn a_muted_channel_card_folds_under_muted() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = Harness::new();
+            h.size = egui::vec2(width, 1800.0);
+            h.app.settings.theme = theme.clone();
+            h.frames(2);
+            add_unread_channel(&mut h);
+            h.act(Action::Navigate(Section::Unread));
+            calm_unread(&mut h);
+            assert!(!find_text(&h, CHANNEL_TITLE).is_empty());
+            assert!(find_text(&h, "Muted (1)").is_empty());
+            h.act(Action::MuteChannel(DESKTOP_CHANNEL.into(), true));
+            h.frames(3);
+            assert!(
+                !find_text(&h, "Muted (1)").is_empty(),
+                "{theme:?} {width}: {:?}",
+                painted_texts(&h)
+            );
+            assert!(find_text(&h, CHANNEL_TITLE).is_empty(), "folded away");
+        }
+    }
 }
 
 #[test]

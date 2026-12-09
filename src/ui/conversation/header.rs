@@ -161,7 +161,16 @@ pub(super) fn header(app: &mut App, ui: &mut egui::Ui, conversation: &Conversati
                 };
                 // The title takes what the buttons on the right leave.
                 let menu = crate::ui::agents::ReadMenu::of(app, conversation);
-                let icons = usize::from(menu != crate::ui::agents::ReadMenu::Hidden)
+                // A channel's More menu always holds Mute; a chat's shows
+                // only while an agents plugin is on.
+                let channel_muted = match conversation {
+                    ConversationId::Channel { channel, .. } => {
+                        Some(app.settings.notify.muted_channels.contains(channel))
+                    }
+                    ConversationId::Chat(_) => None,
+                };
+                let more = menu != crate::ui::agents::ReadMenu::Hidden || channel_muted.is_some();
+                let icons = usize::from(more)
                     + usize::from(!recordings.is_empty())
                     + usize::from(web.is_some())
                     + if call_users.is_empty() { 0 } else { 2 };
@@ -217,8 +226,15 @@ pub(super) fn header(app: &mut App, ui: &mut egui::Ui, conversation: &Conversati
                     if buttons > 0.0 {
                         ui.add_space(buttons - 8.0);
                     }
-                    if menu != crate::ui::agents::ReadMenu::Hidden {
-                        agents_menu(ui, &palette, conversation, menu, &mut app.actions);
+                    if more {
+                        more_menu(
+                            ui,
+                            &palette,
+                            conversation,
+                            menu,
+                            channel_muted,
+                            &mut app.actions,
+                        );
                     }
                     if !recordings.is_empty() {
                         recordings_menu(ui, &palette, conversation, &recordings, &mut app.actions);
@@ -295,13 +311,14 @@ fn recordings_menu(
     });
 }
 
-/// The header's More menu, shown while an agents plugin is on: let agents
-/// read this conversation, or stop them.
-fn agents_menu(
+/// The header's More menu: Mute for a channel, and while an agents plugin is
+/// on, let agents read this conversation or stop them.
+fn more_menu(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     conversation: &ConversationId,
     menu: crate::ui::agents::ReadMenu,
+    channel_muted: Option<bool>,
     actions: &mut Vec<Action>,
 ) {
     let more = widgets::icon_button(ui, palette, Icon::More, "More");
@@ -309,6 +326,17 @@ fn agents_menu(
         .id(crate::ui::agents::menu_id(conversation))
         .show(|ui| {
             ui.set_min_width(200.0);
+            if let (Some(muted), ConversationId::Channel { channel, .. }) =
+                (channel_muted, conversation)
+            {
+                let (icon, label) = widgets::mute_item_look(muted);
+                if widgets::menu_item(ui, palette, icon, label) {
+                    actions.push(Action::MuteChannel(channel.clone(), !muted));
+                }
+            }
+            if menu == crate::ui::agents::ReadMenu::Hidden {
+                return;
+            }
             match crate::ui::agents::menu_label(menu, conversation) {
                 Some(label) => {
                     let on = menu == crate::ui::agents::ReadMenu::Let;

@@ -479,6 +479,7 @@ mod tests {
     fn notify_settings_round_trip() {
         let mut notify = crate::notify::rules::NotifySettings::default();
         notify.muted_chats.insert("19:a@thread.v2".into());
+        notify.muted_channels.insert("19:c@thread.tacv2".into());
         notify
             .follow_available
             .insert("u-1".into(), "Ada Lovelace".into());
@@ -489,6 +490,11 @@ mod tests {
         let partial: crate::notify::rules::NotifySettings =
             serde_json::from_str(r#"{"flash": false}"#).unwrap();
         assert!(!partial.flash && partial.preview);
+        // Settings saved before channels could be muted still load.
+        let old: crate::notify::rules::NotifySettings =
+            serde_json::from_str(r#"{"muted_chats": ["19:a@thread.v2"]}"#).unwrap();
+        assert!(old.muted_channels.is_empty());
+        assert_eq!(old.muted_chats.len(), 1);
     }
 
     #[test]

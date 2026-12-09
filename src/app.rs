@@ -615,20 +615,26 @@ impl Account {
     }
 
     /// Channels marked unread that the account still lists.
-    pub fn unread_channel_count(&self) -> usize {
+    /// Muted ones (`muted`, thread ids) are left out.
+    pub fn unread_channel_count(&self, muted: &BTreeSet<String>) -> usize {
         self.channels
             .values()
             .flatten()
-            .filter(|channel| self.unread_channels.contains_key(&channel.id))
+            .filter(|channel| {
+                self.unread_channels.contains_key(&channel.id) && !muted.contains(&channel.id)
+            })
             .count()
     }
 
     /// Channels of one team marked unread.
-    pub fn team_unread(&self, team: &str) -> usize {
+    /// Muted ones are left out.
+    pub fn team_unread(&self, team: &str, muted: &BTreeSet<String>) -> usize {
         self.channels.get(team).map_or(0, |channels| {
             channels
                 .iter()
-                .filter(|channel| self.unread_channels.contains_key(&channel.id))
+                .filter(|channel| {
+                    self.unread_channels.contains_key(&channel.id) && !muted.contains(&channel.id)
+                })
                 .count()
         })
     }
@@ -1988,6 +1994,7 @@ impl App {
             }
             Action::SetNotify(settings) => self.set_notify(settings),
             Action::MuteChat(chat, muted) => self.mute_chat(chat, muted),
+            Action::MuteChannel(channel, muted) => self.mute_channel(channel, muted),
             Action::PinChat(chat, pinned) => self.pin_chat(chat, pinned),
             Action::FollowAvailable { user, name, on } => self.follow_available(user, name, on),
             Action::PauseNotifications(choice) => self.pause_notifications(choice),

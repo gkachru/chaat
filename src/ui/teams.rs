@@ -44,7 +44,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 for team in &account.teams {
                     let expanded = account.expanded_teams.contains(&team.id);
-                    let unread = account.team_unread(&team.id);
+                    let unread = account.team_unread(&team.id, &app.settings.notify.muted_channels);
                     let response = team_row(ui, app, &team.name, expanded, unread);
                     if response.clicked() {
                         let toggle = Action::ToggleTeam(team.id.clone());
@@ -66,6 +66,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 };
                                 let selected = j == active && app.open.as_ref() == Some(&id);
                                 let unread = account.unread_channels.contains_key(&channel.id);
+                                let muted =
+                                    app.settings.notify.muted_channels.contains(&channel.id);
                                 let response = channel_row(
                                     ui,
                                     app,
@@ -73,7 +75,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     channel.kind,
                                     selected,
                                     unread,
+                                    muted,
                                 );
+                                response.context_menu(|ui| {
+                                    ui.set_width(240.0);
+                                    let (icon, label) = widgets::mute_item_look(muted);
+                                    if widgets::menu_item(ui, &palette, icon, label) {
+                                        actions
+                                            .push(Action::MuteChannel(channel.id.clone(), !muted));
+                                        ui.close();
+                                    }
+                                });
                                 if response.clicked() {
                                     if j != active {
                                         actions.push(Action::SwitchAccount(j));
@@ -198,8 +210,11 @@ fn channel_row(
     kind: ChannelKind,
     selected: bool,
     unread: bool,
+    muted: bool,
 ) -> egui::Response {
     let palette = &app.palette;
+    // A muted channel stays tracked but is drawn quiet: no bold, no dot.
+    let unread = unread && !muted;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -243,6 +258,15 @@ fn channel_row(
                 palette.accent,
             );
         }
+        if muted {
+            Icon::BellOff.image(palette.dim, 14.0).paint_at(
+                ui,
+                egui::Rect::from_center_size(
+                    egui::pos2(inner.right() - 12.0, inner.center().y),
+                    egui::Vec2::splat(14.0),
+                ),
+            );
+        }
         let galley = super::widgets::elided(
             ui,
             name,
@@ -253,10 +277,12 @@ fn channel_row(
             },
             if selected || unread {
                 palette.text
+            } else if muted {
+                palette.dim
             } else {
                 palette.secondary
             },
-            inner.width() - if unread { 60.0 } else { 40.0 },
+            inner.width() - if unread || muted { 60.0 } else { 40.0 },
         );
         ui.painter().galley(
             egui::pos2(

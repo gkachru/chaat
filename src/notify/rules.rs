@@ -41,6 +41,8 @@ pub struct NotifySettings {
     pub paused_until: Option<i64>,
     /// Chats muted on this device, by conversation id.
     pub muted_chats: BTreeSet<String>,
+    /// Channels muted on this device, by channel thread id.
+    pub muted_channels: BTreeSet<String>,
     /// "Notify when available": user id to display name.
     pub follow_available: BTreeMap<String, String>,
 }
@@ -57,6 +59,7 @@ impl Default for NotifySettings {
             flash: true,
             paused_until: None,
             muted_chats: BTreeSet::new(),
+            muted_channels: BTreeSet::new(),
             follow_available: BTreeMap::new(),
         }
     }
