@@ -4,6 +4,43 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.11.0 (2026-12-09)
+
+### Added
+
+- An Unread section, first in the rail (⌘1), to catch up in one place.
+  Each unread chat is a card with only the messages that make it unread,
+  plus the message before them for context. Channels with new posts or
+  replies (through a live updates plugin) get cards too, one thread at a
+  time. The sidebar lists the cards with search, a Filter button (type,
+  time, account, snoozed) and sorting, priority first: mentions, urgent,
+  then 1:1, group, meeting and channels. Muted chats and channels come
+  last.
+- From a card: quick reactions, a one-line reply, Snooze (later today,
+  tomorrow or next week), Mark read with Undo, Open, and Mark all read.
+  Keys: J and K move, Space marks read, R replies, O opens, Z snoozes, U
+  undoes, S summarizes. Alt Shift Down opens the next unread conversation
+  from anywhere.
+- Summaries from a language model on your computer. Settings > AI sets up
+  Ollama, LM Studio or another OpenAI-compatible server, which must run on
+  this computer: Chaat refuses any other address, so message text never
+  leaves it. Summarize a long card, or turn on automatic summaries, and
+  Summarize all builds one digest with what needs you first. The
+  instructions sent to the model can be edited. Summaries stay in memory,
+  are never logged, and never act on anything. A "Never summarize" list
+  keeps chosen chats and channels out.
+- Mute a channel on this computer, from its menu, like chats: no
+  notifications except mentions, and no counts.
+- Adaptive Card text shows the formatting Teams supports: bold, italic,
+  lists and links.
+
+### Changed
+
+- The section shortcuts follow the rail: ⌘1 Unread, ⌘2 Chats, ⌘3 Teams,
+  ⌘4 Calendar, ⌘5 Calls, ⌘6 Recordings, ⌘7 Files.
+- The Files and Recordings sidebars put their filters behind one Filter
+  button with a Sort menu, so they no longer wrap onto several rows.
+
 ## 0.10.1 (2026-12-09)
 
 ### Added
