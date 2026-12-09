@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+pub mod markdown;
+
 /// A parsed card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
@@ -17,6 +19,9 @@ pub enum Element {
         size: TextSize,
         bold: bool,
         subtle: bool,
+        /// A TextBlock reads the documented Markdown subset
+        /// (`markdown`); a RichTextBlock's text is literal.
+        markdown: bool,
     },
     Facts(Vec<(String, String)>),
     Container(Vec<Element>),
@@ -103,6 +108,7 @@ impl Reader {
                     .get("isSubtle")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                markdown: true,
             },
             "RichTextBlock" => {
                 let text = value
@@ -122,6 +128,7 @@ impl Reader {
                     size: TextSize::Default,
                     bold: false,
                     subtle: false,
+                    markdown: false,
                 }
             }
             "FactSet" => Element::Facts(
@@ -231,7 +238,8 @@ mod tests {
                     text: "Hi".into(),
                     size: TextSize::Large,
                     bold: true,
-                    subtle: false
+                    subtle: false,
+                    markdown: true
                 }],
                 actions: vec![]
             }
@@ -325,6 +333,23 @@ mod tests {
             panic!()
         };
         assert_eq!(text, "Hello world");
+    }
+
+    #[test]
+    fn only_textblock_reads_markdown() {
+        let c = parse(&card(
+            r#"[{"type":"TextBlock","text":"**a**"},{"type":"RichTextBlock","inlines":[{"type":"TextRun","text":"**a**"}]}]"#,
+        ))
+        .unwrap();
+        let flags: Vec<bool> = c
+            .body
+            .iter()
+            .map(|e| match e {
+                Element::Text { markdown, .. } => *markdown,
+                _ => panic!(),
+            })
+            .collect();
+        assert_eq!(flags, [true, false]);
     }
 
     #[test]

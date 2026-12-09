@@ -11228,3 +11228,134 @@ fn unread_cards_draw_avatars_in_both_themes() {
         assert!(circles >= 1, "an avatar circle is painted in {theme:?}");
     }
 }
+
+// -- Adaptive Card Markdown ----------------------------------------------------
+
+const MARKDOWN_CARD: &str = r#"{"type":"AdaptiveCard","body":[
+{"type":"TextBlock","text":"[Open dashboard](https://dash.example.com/a)\n\n  **HostCpuHigh**\n\n- first item\n- second item with a much longer line that has to wrap inside the card at narrow widths\n1. step one\n2. step two\n_slanted_ and 2 ** 3"},
+{"type":"FactSet","facts":[{"title":"Severity","value":"**Warning**"}]},
+{"type":"RichTextBlock","inlines":[{"type":"TextRun","text":"**literal**"}]}]}"#;
+
+fn card_frame(
+    ctx: &egui::Context,
+    palette: &chaat::theme::Palette,
+    card: &chaat::cards::Card,
+    width: f32,
+    events: Vec<egui::Event>,
+    actions: &mut Vec<Action>,
+) -> Vec<egui::epaint::Shape> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 800.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        chaat::ui::cards::show(ui, palette, card, width - 40.0, actions);
+    });
+    out.textures_delta.clear();
+    out.shapes.into_iter().map(|c| c.shape).collect()
+}
+
+fn flat_texts(shapes: &[egui::epaint::Shape]) -> Vec<&egui::epaint::TextShape> {
+    fn walk<'a>(s: &'a egui::epaint::Shape, out: &mut Vec<&'a egui::epaint::TextShape>) {
+        match s {
+            egui::epaint::Shape::Vec(list) => list.iter().for_each(|s| walk(s, out)),
+            egui::epaint::Shape::Text(t) => out.push(t),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|s| walk(s, &mut out));
+    out
+}
+
+#[test]
+fn card_text_shows_bold_lists_and_links_and_a_link_opens_in_both_themes_and_widths() {
+    let card = chaat::cards::parse(MARKDOWN_CARD).expect("a card");
+    for width in [720.0, 1280.0] {
+        for dark in [true, false] {
+            let palette = if dark {
+                chaat::theme::Palette::dark()
+            } else {
+                chaat::theme::Palette::light()
+            };
+            let ctx = egui::Context::default();
+            chaat::theme::install_fonts(&ctx, true);
+            let mut actions = Vec::new();
+            card_frame(&ctx, &palette, &card, width, vec![], &mut actions);
+            let shapes = card_frame(&ctx, &palette, &card, width, vec![], &mut actions);
+            let texts = flat_texts(&shapes);
+            let has = |wanted: &str| texts.iter().any(|t| t.galley.job.text == wanted);
+            let what = format!("{width} dark={dark}");
+            for wanted in [
+                "Open dashboard",
+                "HostCpuHigh",
+                "first item",
+                "step one",
+                "Warning",
+                "**literal**",
+                "\u{2022}",
+                "1.",
+                "slanted and 2 ** 3",
+            ] {
+                assert!(has(wanted), "{wanted} at {what}");
+            }
+            assert!(
+                texts.iter().all(|t| !t.galley.job.text.contains("**")
+                    || t.galley.job.text == "**literal**"
+                    || t.galley.job.text.contains("2 ** 3")),
+                "no stray markers at {what}"
+            );
+            assert!(
+                texts
+                    .iter()
+                    .all(|t| t.visual_bounding_rect().right() <= width),
+                "text fits at {what}"
+            );
+            let bold = texts
+                .iter()
+                .find(|t| t.galley.job.text == "HostCpuHigh")
+                .unwrap();
+            assert_eq!(
+                bold.galley.job.sections[0].format.font_id,
+                chaat::theme::semibold(13.0)
+            );
+            let link = texts
+                .iter()
+                .find(|t| t.galley.job.text == "Open dashboard")
+                .unwrap();
+            assert_eq!(link.galley.job.sections[0].format.color, palette.link);
+            let at = link.pos + link.galley.rect.center().to_vec2();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            card_frame(
+                &ctx,
+                &palette,
+                &card,
+                width,
+                vec![egui::Event::PointerMoved(at), button(true)],
+                &mut actions,
+            );
+            card_frame(
+                &ctx,
+                &palette,
+                &card,
+                width,
+                vec![button(false)],
+                &mut actions,
+            );
+            assert_eq!(
+                actions,
+                [Action::OpenUrl("https://dash.example.com/a".into())],
+                "the link opens at {what}"
+            );
+        }
+    }
+}

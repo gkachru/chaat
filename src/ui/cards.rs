@@ -1,7 +1,9 @@
 //! Draws a parsed Adaptive Card (display only).
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, vec2};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, vec2};
 
+use crate::cards::markdown::{self, ListKind, Span};
 use crate::cards::{Card, CardAction, Element, TextSize};
 use crate::model::Action;
 use crate::theme;
@@ -71,6 +73,159 @@ fn text_ui(
     ui.add(egui::Label::new(RichText::new(text).font(font).color(color)).wrap());
 }
 
+/// Draws a TextBlock's text with the Markdown subset Teams documents: bold,
+/// italic, links, and bulleted and numbered lists with a hanging indent.
+/// Links push the same `Action::OpenUrl` the card's buttons do.
+fn markdown_ui(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    text: &str,
+    points: f32,
+    bold: bool,
+    subtle: bool,
+    actions: &mut Vec<Action>,
+) {
+    let lines = markdown::parse(text);
+    if lines.is_empty() {
+        text_ui(ui, palette, "", points, bold, subtle);
+        return;
+    }
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, line) in lines.iter().enumerate() {
+            ui.push_id(i, |ui| {
+                if line.is_blank() {
+                    ui.add_space(4.0);
+                    return;
+                }
+                let color = if subtle {
+                    palette.secondary
+                } else {
+                    palette.text
+                };
+                let marker = match line.list {
+                    ListKind::None => {
+                        spans_ui(ui, palette, &line.spans, points, bold, subtle, actions);
+                        return;
+                    }
+                    ListKind::Bullet => "\u{2022}".to_owned(),
+                    ListKind::Number(n) => format!("{n}."),
+                };
+                let font = theme::regular(points);
+                let marker_width = ui
+                    .painter()
+                    .layout_no_wrap(marker.clone(), font.clone(), color)
+                    .size()
+                    .x;
+                let indent = (marker_width + 6.0).max(16.0).ceil();
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.allocate_ui_with_layout(
+                        vec2(indent, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(indent);
+                            ui.add(
+                                egui::Label::new(RichText::new(marker).font(font).color(color))
+                                    .extend(),
+                            );
+                        },
+                    );
+                    ui.vertical(|ui| {
+                        spans_ui(ui, palette, &line.spans, points, bold, subtle, actions)
+                    });
+                });
+            });
+        }
+    });
+}
+
+/// One wrapped line of spans; a link under the pointer opens on click.
+fn spans_ui(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    spans: &[Span],
+    points: f32,
+    bold: bool,
+    subtle: bool,
+    actions: &mut Vec<Action>,
+) {
+    let base = if subtle {
+        palette.secondary
+    } else {
+        palette.text
+    };
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = ui.available_width();
+    let mut links: Vec<(usize, usize, &str)> = Vec::new();
+    let mut chars = 0;
+    for span in spans {
+        let font = if bold {
+            theme::bold(points)
+        } else if span.bold {
+            theme::semibold(points)
+        } else {
+            theme::regular(points)
+        };
+        let color = if span.link.is_some() {
+            palette.link
+        } else {
+            base
+        };
+        let count = span.text.chars().count();
+        if let Some(url) = &span.link {
+            links.push((chars, chars + count, url));
+        }
+        chars += count;
+        job.append(
+            &span.text,
+            0.0,
+            TextFormat {
+                font_id: font,
+                color,
+                italics: span.italic,
+                underline: if span.link.is_some() {
+                    Stroke::new(1.0, color.gamma_multiply(0.6))
+                } else {
+                    Stroke::NONE
+                },
+                ..Default::default()
+            },
+        );
+    }
+    let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    let mut label = egui::Label::new(galley.clone()).selectable(true);
+    if !links.is_empty() {
+        label = label.sense(Sense::click());
+    }
+    let response = ui.add(label);
+    let Some(pointer) = response.hover_pos().filter(|_| !links.is_empty()) else {
+        return;
+    };
+    let local = pointer - response.rect.min;
+    if !galley.rect.contains(local.to_pos2()) {
+        return;
+    }
+    // The character under the pointer, not the gap after it.
+    let cursor = galley.cursor_from_pos(local);
+    let glyph = galley.pos_from_cursor(cursor);
+    let index = if local.x < glyph.min.x {
+        cursor.index.0.saturating_sub(1)
+    } else {
+        cursor.index.0
+    };
+    if let Some((_, _, url)) = links
+        .iter()
+        .find(|(start, end, _)| (*start..*end).contains(&index))
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        response.clone().on_hover_text_at_pointer(*url);
+        if response.clicked() {
+            actions.push(Action::OpenUrl((*url).to_owned()));
+        }
+    }
+}
+
 fn hint_ui(ui: &mut egui::Ui, palette: &theme::Palette) {
     text_ui(ui, palette, HINT, 12.0, false, true);
 }
@@ -92,7 +247,15 @@ fn element_ui(
             size,
             bold,
             subtle,
-        } => text_ui(ui, palette, text, size_points(*size), *bold, *subtle),
+            markdown,
+        } => {
+            let points = size_points(*size);
+            if *markdown {
+                markdown_ui(ui, palette, text, points, *bold, *subtle, actions);
+            } else {
+                text_ui(ui, palette, text, points, *bold, *subtle);
+            }
+        }
         Element::Facts(facts) => {
             // Two columns laid out in one pass: titles take the widest
             // title's width (up to half the card), values wrap in the rest.
@@ -131,7 +294,7 @@ fn element_ui(
                         );
                         ui.vertical(|ui| {
                             ui.set_min_height(18.0);
-                            text_ui(ui, palette, value, 13.0, false, false);
+                            markdown_ui(ui, palette, value, 13.0, false, false, actions);
                         });
                     });
                 });
@@ -232,6 +395,7 @@ mod tests {
             size: TextSize::Default,
             bold: false,
             subtle: false,
+            markdown: true,
         }
     }
 
@@ -447,6 +611,7 @@ mod tests {
             size,
             bold: false,
             subtle: false,
+            markdown: true,
         };
         let card = Card {
             body: vec![

@@ -346,9 +346,17 @@ fn card_texts(elements: &[crate::cards::Element], out: &mut Vec<String>) {
     use crate::cards::Element;
     for element in elements {
         match element {
-            Element::Text { text, .. } => out.push(text.clone()),
+            Element::Text { text, markdown, .. } => out.push(if *markdown {
+                crate::cards::markdown::plain(text)
+            } else {
+                text.clone()
+            }),
             Element::Facts(facts) => {
-                out.extend(facts.iter().map(|(t, v)| format!("{t}: {v}")));
+                out.extend(
+                    facts
+                        .iter()
+                        .map(|(t, v)| format!("{t}: {}", crate::cards::markdown::plain(v))),
+                );
             }
             Element::Container(inner) => card_texts(inner, out),
             Element::Columns(columns) => columns.iter().for_each(|c| card_texts(c, out)),
@@ -1018,6 +1026,22 @@ mod tests {
             }]
         );
         assert_eq!(s.headline(), "Build failed");
+
+        let mut alert = said("bot", 1, "");
+        alert.attachments.push(attach(
+            AttachmentKind::Card,
+            None,
+            Some(
+                r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"**HostCpuHigh**"},{"type":"TextBlock","text":"**Instance** = [ai-srv1](https://x.test)\n**Severity** = Warning"},{"type":"RichTextBlock","inlines":[{"type":"TextRun","text":"**kept**"}]}]}"#,
+            ),
+        ));
+        assert_eq!(
+            summarize(&alert).items,
+            [Item::Card {
+                title: "HostCpuHigh".into(),
+                line: Some("Instance = ai-srv1".into())
+            }]
+        );
 
         let mut pic = said("ada", 1, "");
         pic.body.blocks.push(crate::html::Block::Image {
