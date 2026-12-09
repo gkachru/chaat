@@ -9,22 +9,9 @@ const TRAY_SVG: &[u8] = include_bytes!("../packaging/icons/tray-template.svg");
 
 /// Rasterizes an SVG into square RGBA pixels.
 fn rasterize(svg: &[u8], size: usize) -> Vec<u8> {
-    let options = resvg::usvg::Options::default();
-    let Ok(tree) = resvg::usvg::Tree::from_data(svg, &options) else {
+    let Some(pixmap) = render(svg, size) else {
         return vec![0; size * size * 4];
     };
-    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(size as u32, size as u32) else {
-        return vec![0; size * size * 4];
-    };
-    let view = tree.size();
-    let scale = size as f32 / view.width().max(view.height());
-    let dx = (size as f32 - view.width() * scale) / 2.0;
-    let dy = (size as f32 - view.height() * scale) / 2.0;
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy),
-        &mut pixmap.as_mut(),
-    );
     // tiny-skia stores premultiplied alpha; icons want straight alpha.
     pixmap
         .pixels()
@@ -36,11 +23,32 @@ fn rasterize(svg: &[u8], size: usize) -> Vec<u8> {
         .collect()
 }
 
+/// The app icon, `size` pixels square, to draw on (`app_icon`).
+pub(crate) fn icon_pixmap(size: usize) -> Option<resvg::tiny_skia::Pixmap> {
+    render(ICON_SVG, size)
+}
+
+fn render(svg: &[u8], size: usize) -> Option<resvg::tiny_skia::Pixmap> {
+    let options = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(svg, &options).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size as u32, size as u32)?;
+    let view = tree.size();
+    let scale = size as f32 / view.width().max(view.height());
+    let dx = (size as f32 - view.width() * scale) / 2.0;
+    let dy = (size as f32 - view.height() * scale) / 2.0;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy),
+        &mut pixmap.as_mut(),
+    );
+    Some(pixmap)
+}
+
 pub fn icon_rgba(size: usize) -> Vec<u8> {
     rasterize(ICON_SVG, size)
 }
 
-fn tray_template_rgba(size: usize) -> Vec<u8> {
+pub(crate) fn tray_template_rgba(size: usize) -> Vec<u8> {
     rasterize(TRAY_SVG, size)
 }
 
@@ -64,7 +72,9 @@ pub fn tray(waker: &Waker) -> Option<fastframe_tray::Tray> {
             title: "Chaat".into(),
             icon: icon_rgba,
             template_icon: Some(tray_template_rgba),
-            themed_icon: true,
+            // The icon changes with the person's status (`app_icon`); a
+            // panel that has the icon's name would draw that instead.
+            themed_icon: false,
             menu_on_click: false,
             menu: vec![
                 MenuItem::action("show", "Open Chaat"),

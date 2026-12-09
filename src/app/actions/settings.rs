@@ -132,6 +132,7 @@ impl App {
         // The tray is the way back to a closed window: make it now.
         if on && self.tray.is_none() && !self.demo {
             self.tray = crate::platform::tray(&self.waker);
+            self.tray_icon = None;
             if let Some(tray) = &mut self.tray {
                 tray.attach();
             }

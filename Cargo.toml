@@ -139,9 +139,18 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 # (src/notify.rs). Already in the lock file through other crates; only these
 # five features.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
+# The unread count or status overlay on the taskbar button
+# (src/app_icon/taskbar.rs): ITaskbarList3 is COM, which windows-sys lacks.
+# Already in the lock file through notify-rust; only these features.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The window's HWND for that overlay. Already in the lock file through winit.
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
+# The unread count on the Ubuntu Dock icon (src/app_icon/dock.rs). Already
+# in the lock file through ksni and AccessKit, with these default features.
+zbus = "5.19"
 
 # The icon and version information Windows shows for the executable.
 [target.'cfg(windows)'.build-dependencies]

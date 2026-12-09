@@ -481,4 +481,26 @@ mod tests {
             app.accounts[0].unread_chats() + app.accounts[1].unread_chats()
         );
     }
+
+    #[test]
+    fn the_app_icon_counts_every_account_and_shows_the_active_status() {
+        use crate::model::{Availability, Presence};
+        let (mut app, _d) = demo_app();
+        assert!(app.total_unread() > 0, "the demo has unread chats");
+        app.my_presence = Some(Presence {
+            availability: Availability::Busy,
+            ..Default::default()
+        });
+        let icon = app.app_icon();
+        assert_eq!(icon.unread, app.total_unread());
+        assert_eq!(icon.status, Availability::Busy);
+        app.active = 1;
+        app.my_presence = None;
+        assert_eq!(app.app_icon().status, Availability::Unknown);
+        assert_eq!(
+            app.app_icon().unread,
+            icon.unread,
+            "the count spans accounts"
+        );
+    }
 }

@@ -11,6 +11,7 @@ pub const APP_ID: &str = "app.chaat.Chaat";
 pub mod account_look;
 pub mod agents;
 pub mod app;
+pub mod app_icon;
 pub mod auth;
 pub mod backend;
 pub mod calling;

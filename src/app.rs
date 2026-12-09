@@ -819,6 +819,14 @@ pub struct App {
     pub wants_show: bool,
     pub perf: Perf,
     pub tray: Option<fastframe_tray::Tray>,
+    /// What the tray icon and tooltip show; `None` for a new tray.
+    pub tray_icon: Option<crate::app_icon::AppIcon>,
+    /// The window's taskbar button (Windows), set when the window opens.
+    #[cfg(target_os = "windows")]
+    pub taskbar: Option<crate::app_icon::taskbar::Taskbar>,
+    /// The unread count on the dock icon (Ubuntu Dock).
+    #[cfg(target_os = "linux")]
+    dock: crate::app_icon::dock::Dock,
     pub requests: Option<std::sync::mpsc::Receiver<String>>,
     pub focus_composer: bool,
     /// Frames left in which the open history scrolls to its newest message.
@@ -985,6 +993,11 @@ impl App {
             wants_show: false,
             perf: Perf::default(),
             tray: None,
+            tray_icon: None,
+            #[cfg(target_os = "windows")]
+            taskbar: None,
+            #[cfg(target_os = "linux")]
+            dock: crate::app_icon::dock::Dock::new(),
             requests: None,
             focus_composer: false,
             scroll_to_end: 4,
@@ -1305,7 +1318,47 @@ impl App {
         self.tick_urgent(ctx);
         self.expire_typing(ctx);
         self.apply_actions(ctx);
+        self.show_app_icon();
         self.save_settings();
+    }
+
+    /// Unread chats across every account and the active account's status,
+    /// as the app icon shows them outside the window (`app_icon`).
+    pub fn app_icon(&self) -> crate::app_icon::AppIcon {
+        crate::app_icon::AppIcon {
+            unread: self.total_unread(),
+            status: self
+                .my_presence
+                .as_ref()
+                .map(|presence| presence.availability)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Hands the app icon's state to the tray, the taskbar and the dock
+    /// when it changed. Each keeps what it shows, so this costs a compare.
+    fn show_app_icon(&mut self) {
+        if self.demo {
+            return;
+        }
+        let icon = self.app_icon();
+        if let Some(tray) = &mut self.tray
+            && self.tray_icon != Some(icon)
+        {
+            // macOS recolours the plain mark for the menu bar; a status dot
+            // needs its colour.
+            let template = (icon.status == crate::model::Availability::Unknown)
+                .then_some(crate::platform::tray_template_rgba as fastframe_tray::DrawIcon);
+            tray.set_icon(crate::app_icon::tray_icon(icon.status), template);
+            tray.set_tooltip(icon.tooltip());
+            self.tray_icon = Some(icon);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.show(icon);
+        }
+        #[cfg(target_os = "linux")]
+        self.dock.show(icon.unread);
     }
 
     fn retire_duplicates(&mut self) {
