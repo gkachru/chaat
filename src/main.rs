@@ -152,7 +152,10 @@ fn main() -> eframe::Result<()> {
                         // Each window has its own taskbar button.
                         app.taskbar = match cc.window_handle().map(|h| h.as_raw()) {
                             Ok(RawWindowHandle::Win32(handle)) => {
-                                Some(chaat::app_icon::taskbar::Taskbar::new(handle.hwnd.get()))
+                                Some(chaat::app_icon::taskbar::Taskbar::new(
+                                    handle.hwnd.get(),
+                                    &cc.egui_ctx,
+                                ))
                             }
                             _ => None,
                         };

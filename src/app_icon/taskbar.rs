@@ -1,15 +1,21 @@
 //! The overlay on Chaat's taskbar button (`ITaskbarList3::SetOverlayIcon`).
 
-use windows::Win32::Foundation::HWND;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HGDIOBJ};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass, TaskbarList,
 };
-use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DestroyIcon, GetSystemMetrics, HICON, ICONINFO, RegisterWindowMessageW,
+    SM_CXSMICON, WM_NCDESTROY,
+};
+use windows::core::{PCWSTR, w};
 
 use super::{AppIcon, Overlay};
 
@@ -19,22 +25,41 @@ pub struct Taskbar {
     list: Option<ITaskbarList3>,
     /// What the button shows; `None` until a change went through.
     shown: Option<Overlay>,
+    /// Set when Windows made the button (again): a window reopened from the
+    /// tray, Explorer restarted. A new button has no overlay.
+    remade: Arc<AtomicBool>,
 }
 
 impl Taskbar {
-    /// `window` is the raw `HWND` of Chaat's window.
-    pub fn new(window: isize) -> Self {
+    /// `window` is the raw `HWND` of Chaat's window; `ctx` is repainted when
+    /// its button is made, so the overlay goes on at once.
+    pub fn new(window: isize, ctx: &egui::Context) -> Self {
+        let window = HWND(window as *mut _);
+        let remade = Arc::new(AtomicBool::new(false));
+        watch_button(
+            window,
+            Watch {
+                remade: remade.clone(),
+                ctx: ctx.clone(),
+                message: unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) },
+            },
+        );
         Self {
-            window: HWND(window as *mut _),
+            window,
             list: None,
             shown: None,
+            remade,
         }
     }
 
     /// Shows `icon`'s overlay when it differs from what the button shows.
-    /// A failed change is tried again on the next call: the button may not
-    /// exist yet right after the window opens.
+    /// A failed change is tried again on the next call. An overlay set
+    /// before the button exists succeeds and shows nothing, so a button
+    /// made after it gets the overlay again.
     pub fn show(&mut self, icon: AppIcon) {
+        if self.remade.swap(false, Ordering::Relaxed) {
+            self.shown = None;
+        }
         let overlay = icon.overlay();
         if self.shown == Some(overlay) {
             return;
@@ -69,6 +94,53 @@ impl Taskbar {
             Err(error) => log::debug!("taskbar overlay not set: {:#x}", error.code().0),
         }
     }
+}
+
+/// What the window's subclass needs to report a new taskbar button.
+struct Watch {
+    remade: Arc<AtomicBool>,
+    ctx: egui::Context,
+    /// `TaskbarButtonCreated`; 0 when it could not be registered.
+    message: u32,
+}
+
+const WATCH_ID: usize = 1;
+
+fn watch_button(window: HWND, watch: Watch) {
+    if watch.message == 0 {
+        return;
+    }
+    let data = Box::into_raw(Box::new(watch));
+    let installed = unsafe { SetWindowSubclass(window, Some(on_message), WATCH_ID, data as usize) };
+    if !installed.as_bool() {
+        // Not installed: the box was never handed over.
+        drop(unsafe { Box::from_raw(data) });
+        log::debug!("taskbar button watch not installed");
+    }
+}
+
+unsafe extern "system" fn on_message(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    let watch = data as *mut Watch;
+    if message == WM_NCDESTROY {
+        // The window's last message: take the subclass off and free its data.
+        unsafe {
+            let _ = RemoveWindowSubclass(window, Some(on_message), WATCH_ID);
+            drop(Box::from_raw(watch));
+        }
+    } else if let Some(watch) = unsafe { watch.as_ref() }
+        && message == watch.message
+    {
+        watch.remade.store(true, Ordering::Relaxed);
+        watch.ctx.request_repaint();
+    }
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
 
 fn connect() -> Option<ITaskbarList3> {
