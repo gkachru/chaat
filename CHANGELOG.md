@@ -4,6 +4,39 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.11.1 (2026-12-10)
+
+### Added
+
+- Jira, incoming webhook and other Office 365 connector cards show as
+  cards, with their title, details, facts and link buttons. They used to
+  show as an "Attachment" file.
+
+### Changed
+
+- Cards from bots like Sentry look closer to Teams. Dates and times in
+  card text show in your local time, columns keep the widths the card
+  asks for, a small logo stays small, and buttons sit side by side.
+  Buttons that only work in Teams (such as Resolve or Assign) are shown,
+  and clicking one opens the message in Teams; a note under them says
+  so.
+- A card image opens in the browser when you click its placeholder.
+  Images are still never downloaded.
+- Headings in card text show as bold lines, and card links that carried
+  escaped characters open the right address.
+
+### Fixed
+
+- Channel posts were slightly wider than the space for them.
+- On Windows, the status dot on the taskbar button comes back when the
+  window is reopened from the tray.
+- On Linux, the plugin picker opens in /usr/lib/chaat/plugins, where the
+  plugins' packages install.
+- Summarize all in Unread no longer shows when there is nothing it can
+  summarize.
+- On macOS, the content under the window's drag area no longer sits 6
+  points lower than on Windows and Linux.
+
 ## 0.11.0 (2026-12-09)
 
 ### Added
