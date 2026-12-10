@@ -1068,11 +1068,14 @@ impl App {
     }
 
     /// Picks a plugin with the system's file picker (modal, like a dialog).
+    /// On Linux it opens where the plugin packages install, when that
+    /// folder exists; picking still adds nothing until the person chooses.
     pub(super) fn choose_plugin(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Choose a plugin")
-            .pick_file()
-        else {
+        let mut dialog = rfd::FileDialog::new().set_title("Choose a plugin");
+        if let Some(dir) = plugin_picker_dir(cfg!(target_os = "linux"), &|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.pick_file() else {
             return;
         };
         self.add_plugin(path);
@@ -1887,6 +1890,16 @@ impl App {
         self.plugins_view = PluginsView::Plugin(id.to_owned());
         self.sync_plugins();
     }
+}
+
+/// Where the plugins' Debian packages install their programs.
+const PACKAGED_PLUGINS_DIR: &str = "/usr/lib/chaat/plugins";
+
+/// The folder the plugin picker opens in: the packaged plugins' folder on
+/// Linux when it exists, otherwise the picker's own default.
+fn plugin_picker_dir(linux: bool, is_dir: &dyn Fn(&std::path::Path) -> bool) -> Option<PathBuf> {
+    let dir = PathBuf::from(PACKAGED_PLUGINS_DIR);
+    (linux && is_dir(&dir)).then_some(dir)
 }
 
 #[cfg(test)]

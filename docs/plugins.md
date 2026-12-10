@@ -94,7 +94,10 @@ which one provides push or call alerts.
 
 ### Adding a plugin
 
-**Add plugin…** opens the system file picker. Chaat names the plugin from
+**Add plugin…** opens the system file picker. On Linux it opens in
+`/usr/lib/chaat/plugins`, where the plugins' Debian packages install, when
+that folder exists; nothing there is added or run until you pick a file and
+finish the steps below. Chaat names the plugin from
 its file name, records the file's SHA-256 hash and opens the add flow. The
 plugin starts with no data approved, and runs only while its add flow is
 open.

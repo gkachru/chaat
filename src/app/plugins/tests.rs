@@ -2788,3 +2788,16 @@ fn my_typing_is_held_back_until_the_person_allows_typing() {
     app.send_to_plugin("p", my_typing());
     assert_eq!(sent_count(&mut commands), 0);
 }
+
+#[test]
+fn plugin_picker_opens_in_the_packaged_folder_on_linux_only() {
+    let packaged = std::path::Path::new(PACKAGED_PLUGINS_DIR);
+    assert_eq!(
+        plugin_picker_dir(true, &|p| p == packaged),
+        Some(packaged.to_path_buf())
+    );
+    // Not installed: the picker keeps its own default.
+    assert_eq!(plugin_picker_dir(true, &|_| false), None);
+    // Windows and macOS never look there.
+    assert_eq!(plugin_picker_dir(false, &|_| true), None);
+}
