@@ -605,6 +605,8 @@ fn attachment(attachment: &g::Attachment) -> Option<Attachment> {
         Some("forwardedMessageReference") => return None,
         Some("reference") => AttachmentKind::File,
         Some(kind) if kind.starts_with("application/vnd.microsoft.card") => AttachmentKind::Card,
+        // Office 365 connector cards (Jira, Azure DevOps, webhooks).
+        Some("application/vnd.microsoft.teams.card.o365connector") => AttachmentKind::Card,
         Some("application/vnd.microsoft.teams.messaging-announcementBanner") => return None,
         Some(kind) if kind.contains('/') => AttachmentKind::File,
         _ => AttachmentKind::Other,
@@ -1322,7 +1324,8 @@ mod tests {
             "id": "3", "messageType": "message", "chatId": "c",
             "attachments": [
                 {"id": "a", "contentType": "application/vnd.microsoft.card.adaptive", "content": "{\"type\":\"AdaptiveCard\"}"},
-                {"id": "b", "contentType": "application/pdf", "content": "ignored"}
+                {"id": "b", "contentType": "application/pdf", "content": "ignored"},
+                {"id": "c", "contentType": "application/vnd.microsoft.teams.card.o365connector", "content": "{\"title\":\"Jira\"}"}
             ]
         }))
         .unwrap();
@@ -1332,6 +1335,11 @@ mod tests {
             Some("{\"type\":\"AdaptiveCard\"}")
         );
         assert_eq!(message.attachments[1].content, None);
+        assert_eq!(message.attachments[2].kind, AttachmentKind::Card);
+        assert_eq!(
+            message.attachments[2].content.as_deref(),
+            Some("{\"title\":\"Jira\"}")
+        );
     }
 
     fn parsed(extra: serde_json::Value) -> Message {

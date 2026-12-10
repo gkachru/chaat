@@ -86,6 +86,11 @@ fn local(millis: Millis) -> Option<Zoned> {
     LOCAL.with(|tz| zoned(millis, tz))
 }
 
+/// The system time zone.
+pub fn local_zone() -> TimeZone {
+    LOCAL.with(TimeZone::clone)
+}
+
 /// `14:05`.
 pub fn clock(millis: Millis) -> String {
     local(millis)

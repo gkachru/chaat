@@ -359,7 +359,7 @@ fn card_texts(elements: &[crate::cards::Element], out: &mut Vec<String>) {
                 );
             }
             Element::Container(inner) => card_texts(inner, out),
-            Element::Columns(columns) => columns.iter().for_each(|c| card_texts(c, out)),
+            Element::Columns(columns) => columns.iter().for_each(|c| card_texts(&c.items, out)),
             _ => {}
         }
     }

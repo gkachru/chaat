@@ -1,10 +1,10 @@
 //! Draws a parsed Adaptive Card (display only).
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, vec2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2, vec2};
 
 use crate::cards::markdown::{self, ListKind, Span};
-use crate::cards::{Card, CardAction, Element, TextSize};
+use crate::cards::{Card, CardAction, Column, ColumnWidth, Element, TextSize};
 use crate::model::Action;
 use crate::theme;
 use crate::ui::widgets;
@@ -12,15 +12,30 @@ use crate::ui::widgets;
 const PADDING: f32 = 10.0;
 const GAP: f32 = 8.0;
 const HINT: &str = "Open in Teams to use this part";
+/// The hover text of a button Chaat can't run, which opens the message.
+const IN_TEAMS: &str = "Opens in Teams";
+/// The note under buttons that open the message in Teams.
+const IN_TEAMS_ALL: &str =
+    "These buttons work only in Teams. Clicking one opens this message there.";
+const IN_TEAMS_ONE: &str = "This button works only in Teams. Clicking it opens this message there.";
+/// Space a column without a natural width (facts, actions) asks for.
+const MIN_COLUMN: f32 = 20.0;
 
-/// Draws `card` in `width` points; links push actions.
+/// Draws `card` in `width` points; links push actions. `teams_link` opens
+/// the message in Teams: buttons Chaat can't run (submit, show card) open
+/// it, the way the card's own client would let the person use them.
 pub fn show(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     card: &Card,
     width: f32,
+    teams_link: Option<&str>,
     actions: &mut Vec<Action>,
 ) {
+    let ctx = Ctx {
+        palette,
+        teams_link,
+    };
     let inner = (width - 2.0 * PADDING - 2.0).max(40.0);
     Frame::new()
         .fill(palette.surface)
@@ -31,14 +46,19 @@ pub fn show(
             ui.set_width(inner);
             ui.spacing_mut().item_spacing = vec2(GAP, 6.0);
             for (i, element) in card.body.iter().enumerate() {
-                ui.push_id(i, |ui| element_ui(ui, palette, element, actions));
+                ui.push_id(i, |ui| element_ui(ui, &ctx, element, actions));
             }
             if !card.actions.is_empty() {
                 ui.push_id("card-actions", |ui| {
-                    action_row(ui, palette, &card.actions, actions)
+                    action_row(ui, &ctx, &card.actions, actions)
                 });
             }
         });
+}
+
+struct Ctx<'a> {
+    palette: &'a theme::Palette,
+    teams_link: Option<&'a str>,
 }
 
 /// Point size of a card text size.
@@ -235,12 +255,8 @@ fn is_web(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-fn element_ui(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    element: &Element,
-    actions: &mut Vec<Action>,
-) {
+fn element_ui(ui: &mut egui::Ui, ctx: &Ctx, element: &Element, actions: &mut Vec<Action>) {
+    let palette = ctx.palette;
     match element {
         Element::Text {
             text,
@@ -302,26 +318,28 @@ fn element_ui(
         }
         Element::Container(children) => {
             for (i, child) in children.iter().enumerate() {
-                ui.push_id(i, |ui| element_ui(ui, palette, child, actions));
+                ui.push_id(i, |ui| element_ui(ui, ctx, child, actions));
             }
         }
         Element::Columns(columns) => {
             if columns.is_empty() {
                 return;
             }
-            let count = columns.len() as f32;
-            let each = ((ui.available_width() - GAP * (count - 1.0)) / count).max(20.0);
+            let widths = column_widths(ui, columns, ui.available_width());
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                for (c, column) in columns.iter().enumerate() {
+                for (c, (column, each)) in columns.iter().zip(widths).enumerate() {
+                    if each <= 0.0 {
+                        continue;
+                    }
                     ui.push_id(c, |ui| {
                         ui.allocate_ui_with_layout(
                             vec2(each, 0.0),
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.set_width(each);
-                                for (i, child) in column.iter().enumerate() {
-                                    ui.push_id(i, |ui| element_ui(ui, palette, child, actions));
+                                for (i, child) in column.items.iter().enumerate() {
+                                    ui.push_id(i, |ui| element_ui(ui, ctx, child, actions));
                                 }
                             },
                         );
@@ -329,58 +347,324 @@ fn element_ui(
                 }
             });
         }
-        Element::Image { alt, url } => {
-            let label = alt.as_deref().filter(|a| !a.is_empty()).unwrap_or("Image");
-            let size = vec2(ui.available_width().min(240.0), 72.0);
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            ui.painter().rect(
-                rect,
-                CornerRadius::same(6),
-                palette.panel,
-                Stroke::new(1.0, palette.outline),
-                egui::StrokeKind::Inside,
-            );
-            let galley = ui.painter().layout(
-                label.to_owned(),
-                theme::regular(12.0),
-                palette.secondary,
-                (rect.width() - 12.0).max(10.0),
-            );
-            let pos = rect.center() - galley.size() / 2.0;
-            ui.painter().galley(pos, galley, palette.secondary);
-            if let Some(url) = url.as_deref().filter(|u| is_web(u)) {
-                let response = widgets::text_button(ui, palette, "Open image", theme::medium(12.0));
-                widgets::on_click(&response, actions, Action::OpenUrl(url.to_owned()));
-            }
-        }
-        Element::Actions(list) => action_row(ui, palette, list, actions),
+        Element::Image {
+            alt,
+            url,
+            width,
+            height,
+        } => image_ui(
+            ui,
+            palette,
+            alt.as_deref(),
+            url.as_deref(),
+            *width,
+            *height,
+            actions,
+        ),
+        Element::Actions(list) => action_row(ui, ctx, list, actions),
         Element::Unsupported(_) => hint_ui(ui, palette),
     }
 }
 
-fn action_row(
+/// Point size of an Image without a declared size, like a photo.
+const IMAGE_DEFAULT: Vec2 = vec2(240.0, 72.0);
+
+/// An image is never fetched: a box of its declared size stands in for it,
+/// labelled when there is room, and opens the image in the browser on a
+/// click. A small one, like a logo beside a line, stays small.
+fn image_ui(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
-    list: &[CardAction],
+    alt: Option<&str>,
+    url: Option<&str>,
+    width: Option<u16>,
+    height: Option<u16>,
     actions: &mut Vec<Action>,
 ) {
-    let mut unsupported = false;
-    // One button a row: side by side,
-    // long titles squeezed the last button into a column a letter wide.
-    ui.vertical(|ui| {
-        for action in list {
-            match action {
-                CardAction::OpenUrl { title, url } => {
-                    let label = if title.is_empty() { "Open" } else { title };
-                    let response = widgets::secondary_button(ui, palette, label);
-                    widgets::on_click(&response, actions, Action::OpenUrl(url.clone()));
+    let label = alt.filter(|a| !a.is_empty()).unwrap_or("Image");
+    let size = image_box(width, height, ui.available_width());
+    let web = url.filter(|u| is_web(u));
+    let sense = if web.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let radius = if size.y < 32.0 { 4 } else { 6 };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(radius),
+        palette.panel,
+        Stroke::new(1.0, palette.outline),
+        egui::StrokeKind::Inside,
+    );
+    if size.y >= 32.0 && size.x >= 48.0 {
+        let galley = ui.painter().layout(
+            label.to_owned(),
+            theme::regular(12.0),
+            palette.secondary,
+            (rect.width() - 12.0).max(10.0),
+        );
+        let pos = rect.center() - galley.size() / 2.0;
+        ui.painter()
+            .with_clip_rect(rect)
+            .galley(pos, galley, palette.secondary);
+    }
+    match web {
+        Some(url) => {
+            let response = response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("{label}. Click to open it in the browser."));
+            widgets::on_click(&response, actions, Action::OpenUrl(url.to_owned()));
+        }
+        None => {
+            response.on_hover_text(label);
+        }
+    }
+}
+
+/// The placeholder's size: the declared size (one side alone makes a
+/// square), else [`IMAGE_DEFAULT`], never wider than `available`.
+fn image_box(width: Option<u16>, height: Option<u16>, available: f32) -> Vec2 {
+    let size = match (width, height) {
+        (Some(w), Some(h)) => vec2(w.into(), h.into()),
+        (Some(s), None) | (None, Some(s)) => vec2(s.into(), s.into()),
+        (None, None) => IMAGE_DEFAULT,
+    };
+    let fit = available.max(1.0);
+    if size.x > fit {
+        vec2(fit, (size.y * fit / size.x).max(1.0))
+    } else {
+        size
+    }
+}
+
+/// The width an element asks for when its column is `auto`: its text on
+/// one line, or its image's declared size. `None` when it has none (facts,
+/// buttons), and the column then shares what is left like `stretch`.
+fn natural_width(ui: &egui::Ui, element: &Element) -> Option<f32> {
+    match element {
+        Element::Text {
+            text,
+            size,
+            bold,
+            markdown: md,
+            ..
+        } => {
+            let points = size_points(*size);
+            let font = if *bold {
+                theme::bold(points)
+            } else {
+                theme::regular(points)
+            };
+            let text = if *md {
+                markdown::plain(text)
+            } else {
+                text.clone()
+            };
+            let widest = text
+                .lines()
+                .map(|line| {
+                    ui.painter()
+                        .layout_no_wrap(line.to_owned(), font.clone(), egui::Color32::WHITE)
+                        .size()
+                        .x
+                })
+                .fold(0.0_f32, f32::max);
+            // A rounding pixel, so the line does not wrap at its own width.
+            Some(widest.ceil() + 1.0)
+        }
+        Element::Image { width, height, .. } => Some(image_box(*width, *height, f32::MAX).x),
+        Element::Container(items) => items
+            .iter()
+            .map(|e| natural_width(ui, e))
+            .try_fold(0.0_f32, |w, e| e.map(|e| w.max(e))),
+        Element::Columns(columns) => columns
+            .iter()
+            .map(|c| {
+                c.items
+                    .iter()
+                    .map(|e| natural_width(ui, e))
+                    .try_fold(0.0_f32, |w, e| e.map(|e| w.max(e)))
+            })
+            .try_fold(0.0_f32, |w, c| c.map(|c| w + c + GAP))
+            .map(|w| (w - GAP).max(0.0)),
+        _ => None,
+    }
+}
+
+/// Column widths in one pass, the way Adaptive Cards lays them out: fixed
+/// and `auto` columns take their width, weighted ones share the rest. When
+/// fixed and `auto` columns overflow, `auto` ones shrink in proportion and
+/// their text wraps. Columns with no weighted sibling leave the rest empty.
+fn column_widths(ui: &egui::Ui, columns: &[Column], available: f32) -> Vec<f32> {
+    let room = (available - GAP * (columns.len() as f32 - 1.0)).max(0.0);
+    let mut widths = vec![0.0_f32; columns.len()];
+    let mut weights = vec![0.0_f32; columns.len()];
+    let mut fixed = 0.0;
+    let mut auto = 0.0;
+    for (i, column) in columns.iter().enumerate() {
+        match column.width {
+            ColumnWidth::Pixels(px) => {
+                widths[i] = f32::from(px);
+                fixed += widths[i];
+            }
+            ColumnWidth::Auto => {
+                let natural = column
+                    .items
+                    .iter()
+                    .map(|e| natural_width(ui, e))
+                    .try_fold(0.0_f32, |w, e| e.map(|e| w.max(e)));
+                match natural {
+                    Some(w) => {
+                        widths[i] = w.max(1.0);
+                        auto += widths[i];
+                    }
+                    None => weights[i] = 1.0,
                 }
-                CardAction::Unsupported { .. } => unsupported = true,
+            }
+            ColumnWidth::Weight(w) => weights[i] = f32::from(w),
+        }
+    }
+    let total_weight: f32 = weights.iter().sum();
+    let reserve = if total_weight > 0.0 { MIN_COLUMN } else { 0.0 };
+    let over = fixed + auto + reserve - room;
+    if over > 0.0 {
+        // Auto columns give way first, then fixed ones.
+        let auto_scale = if auto > 0.0 {
+            ((auto - over) / auto).max(0.0)
+        } else {
+            0.0
+        };
+        let fixed_scale = if auto_scale == 0.0 && fixed > 0.0 {
+            ((room - reserve) / fixed).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        for (i, column) in columns.iter().enumerate() {
+            match column.width {
+                ColumnWidth::Auto if weights[i] == 0.0 => {
+                    widths[i] = (widths[i] * auto_scale).max(MIN_COLUMN.min(widths[i]))
+                }
+                ColumnWidth::Pixels(_) => widths[i] *= fixed_scale,
+                _ => {}
             }
         }
-    });
+    }
+    let used: f32 = widths.iter().sum();
+    let left = (room - used).max(0.0);
+    if total_weight > 0.0 {
+        for (w, weight) in widths.iter_mut().zip(&weights) {
+            if *weight > 0.0 {
+                *w = (left * weight / total_weight).max(MIN_COLUMN.min(left));
+            }
+        }
+    }
+    widths.iter().map(|w| w.floor()).collect()
+}
+
+/// The card's buttons side by side, wrapping to a new row the way Teams
+/// does; a title wider than the card is cut short, never squeezed into a
+/// column a letter wide. Buttons Chaat can't run open the message in Teams;
+/// with no link to the message, they become the hint line.
+fn action_row(ui: &mut egui::Ui, ctx: &Ctx, list: &[CardAction], actions: &mut Vec<Action>) {
+    let palette = ctx.palette;
+    let mut unsupported = false;
+    let mut buttons: Vec<(&str, Action, Option<&str>)> = Vec::new();
+    for action in list {
+        match action {
+            CardAction::OpenUrl { title, url } => {
+                let label = if title.is_empty() { "Open" } else { title };
+                buttons.push((label, Action::OpenUrl(url.clone()), None));
+            }
+            CardAction::Unsupported { title } => match ctx.teams_link {
+                Some(link) if !title.trim().is_empty() => {
+                    buttons.push((title, Action::OpenUrl(link.to_owned()), Some(IN_TEAMS)));
+                }
+                _ => unsupported = true,
+            },
+        }
+    }
+    if !buttons.is_empty() {
+        let font = theme::medium(13.0);
+        let pad = 2.0 * ui.spacing().button_padding.x + 2.0;
+        let room = ui.available_width();
+        let widths: Vec<f32> = buttons
+            .iter()
+            .map(|(label, ..)| {
+                let text = ui
+                    .painter()
+                    .layout_no_wrap((*label).to_owned(), font.clone(), palette.text)
+                    .size()
+                    .x;
+                (text + pad).ceil()
+            })
+            .collect();
+        let mut rows: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut start = 0;
+        let mut line = 0.0;
+        for (i, w) in widths.iter().enumerate() {
+            let need = if i == start { *w } else { line + GAP + w };
+            if i > start && need > room {
+                rows.push(start..i);
+                start = i;
+                line = *w;
+            } else {
+                line = need;
+            }
+        }
+        rows.push(start..buttons.len());
+        ui.vertical(|ui| {
+            for row in rows {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    for i in row {
+                        let (label, action, hover) = &buttons[i];
+                        let response = ui
+                            .push_id(i, |ui| widgets::secondary_button(ui, palette, label))
+                            .inner;
+                        let response = match hover {
+                            Some(text) => response.on_hover_text(*text),
+                            None => response,
+                        };
+                        widgets::on_click(&response, actions, action.clone());
+                    }
+                });
+            }
+        });
+    }
+    let in_teams: Vec<&str> = buttons
+        .iter()
+        .filter(|(_, _, hover)| hover.is_some())
+        .map(|(label, ..)| *label)
+        .collect();
+    if !in_teams.is_empty() {
+        let note = if in_teams.len() == buttons.len() {
+            if in_teams.len() == 1 {
+                IN_TEAMS_ONE.to_owned()
+            } else {
+                IN_TEAMS_ALL.to_owned()
+            }
+        } else {
+            format!(
+                "{} work only in Teams. Clicking one opens this message there.",
+                and_list(&in_teams)
+            )
+        };
+        text_ui(ui, palette, &note, 12.0, false, true);
+    }
     if unsupported {
         hint_ui(ui, palette);
+    }
+}
+
+/// `A`, `A and B`, `A, B and C`.
+fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
     }
 }
 
@@ -428,7 +712,7 @@ mod tests {
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            show(ui, &palette, card, 400.0, actions);
+            show(ui, &palette, card, 400.0, Some(TEAMS), actions);
         });
         let textures = out
             .textures_delta
@@ -442,6 +726,8 @@ mod tests {
             shapes: out.shapes.into_iter().map(|c| c.shape).collect(),
         }
     }
+
+    const TEAMS: &str = "https://teams.microsoft.com/l/message/c/m";
 
     fn new_ctx() -> egui::Context {
         let ctx = egui::Context::default();
@@ -547,54 +833,231 @@ mod tests {
             body: vec![Element::Image {
                 alt: Some("Team photo".into()),
                 url: Some("https://example.com/a.png".into()),
+                width: None,
+                height: None,
             }],
             actions: vec![],
         };
         let mut actions = Vec::new();
         run(&ctx, &card, vec![], &mut actions);
         let frame = run(&ctx, &card, vec![], &mut actions);
-        let painted = texts(&frame);
-        assert!(painted.iter().any(|(t, _)| t == "Team photo"));
-        assert!(painted.iter().any(|(t, _)| t == "Open image"));
+        let at = pos_of(&frame, "Team photo").expect("label painted");
         assert_eq!(frame.textures, 0);
         let mut flat = Vec::new();
         frame.shapes.iter().for_each(|s| flatten(s, &mut flat));
         assert!(!flat.iter().any(|s| matches!(s, Shape::Mesh(_))));
         assert!(actions.is_empty());
+        // The placeholder itself opens the image in the browser.
+        click(&ctx, &card, at, &mut actions);
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::OpenUrl(u)] if u == "https://example.com/a.png"
+        ));
     }
 
     #[test]
-    fn image_without_web_url_has_no_open_link() {
+    fn image_without_web_url_does_nothing_on_click() {
         let ctx = new_ctx();
         let card = Card {
             body: vec![Element::Image {
                 alt: None,
                 url: Some("data:image/png;base64,AAAA".into()),
+                width: None,
+                height: None,
+            }],
+            actions: vec![],
+        };
+        let mut actions = Vec::new();
+        run(&ctx, &card, vec![], &mut actions);
+        let frame = run(&ctx, &card, vec![], &mut actions);
+        let at = pos_of(&frame, "Image").expect("label painted");
+        click(&ctx, &card, at, &mut actions);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn image_box_follows_declared_size() {
+        assert_eq!(image_box(None, Some(20), 300.0), vec2(20.0, 20.0));
+        assert_eq!(image_box(Some(40), Some(10), 300.0), vec2(40.0, 10.0));
+        assert_eq!(image_box(None, None, 300.0), IMAGE_DEFAULT);
+        assert_eq!(image_box(Some(600), Some(300), 300.0), vec2(300.0, 150.0));
+    }
+
+    #[test]
+    fn small_image_has_no_label() {
+        let ctx = new_ctx();
+        let card = Card {
+            body: vec![Element::Image {
+                alt: Some("logo".into()),
+                url: None,
+                width: None,
+                height: Some(20),
             }],
             actions: vec![],
         };
         let mut actions = Vec::new();
         run(&ctx, &card, vec![], &mut actions);
         let painted = texts(&run(&ctx, &card, vec![], &mut actions));
-        assert!(painted.iter().any(|(t, _)| t == "Image"));
-        assert!(!painted.iter().any(|(t, _)| t == "Open image"));
+        assert!(!painted.iter().any(|(t, _)| t == "logo"));
     }
 
     #[test]
-    fn unsupported_shows_open_in_teams_hint() {
+    fn unsupported_body_shows_open_in_teams_hint() {
         let ctx = new_ctx();
         let card = Card {
             body: vec![Element::Unsupported("Input.Text".into())],
+            actions: vec![],
+        };
+        let mut actions = Vec::new();
+        run(&ctx, &card, vec![], &mut actions);
+        let painted = texts(&run(&ctx, &card, vec![], &mut actions));
+        assert_eq!(painted.iter().filter(|(t, _)| t == HINT).count(), 1);
+    }
+
+    #[test]
+    fn buttons_chaat_cannot_run_open_the_message_in_teams() {
+        let ctx = new_ctx();
+        let unsupported = |t: &str| CardAction::Unsupported { title: t.into() };
+        let card = Card {
+            body: vec![],
+            actions: vec![
+                unsupported("Resolve"),
+                unsupported("Archive"),
+                unsupported("Assign"),
+            ],
+        };
+        let mut actions = Vec::new();
+        run(&ctx, &card, vec![], &mut actions);
+        let frame = run(&ctx, &card, vec![], &mut actions);
+        let painted = texts(&frame);
+        assert!(!painted.iter().any(|(t, _)| t == HINT));
+        assert!(painted.iter().any(|(t, _)| t == IN_TEAMS_ALL));
+        let at: Vec<_> = ["Resolve", "Archive", "Assign"]
+            .iter()
+            .map(|t| pos_of(&frame, t).expect("button painted"))
+            .collect();
+        // One row, like Teams.
+        assert!(at[0].x < at[1].x && at[1].x < at[2].x, "{at:?}");
+        assert!((at[0].y - at[2].y).abs() < 0.5);
+        click(&ctx, &card, at[1], &mut actions);
+        assert!(matches!(actions.as_slice(), [Action::OpenUrl(u)] if u == TEAMS));
+    }
+
+    #[test]
+    fn mixed_buttons_name_the_ones_that_open_teams() {
+        let ctx = new_ctx();
+        let card = Card {
+            body: vec![],
+            actions: vec![
+                CardAction::OpenUrl {
+                    title: "View".into(),
+                    url: "https://example.com".into(),
+                },
+                CardAction::Unsupported {
+                    title: "Resolve".into(),
+                },
+                CardAction::Unsupported {
+                    title: "Assign".into(),
+                },
+            ],
+        };
+        let mut actions = Vec::new();
+        run(&ctx, &card, vec![], &mut actions);
+        let painted = texts(&run(&ctx, &card, vec![], &mut actions));
+        assert!(painted.iter().any(|(t, _)| t
+            == "Resolve and Assign work only in Teams. Clicking one opens this message there."));
+        assert_eq!(and_list(&["A", "B", "C"]), "A, B and C");
+    }
+
+    #[test]
+    fn without_a_message_link_unsupported_buttons_are_a_hint() {
+        let ctx = new_ctx();
+        let palette = theme::Palette::dark();
+        let card = Card {
+            body: vec![],
             actions: vec![CardAction::Unsupported {
                 title: "Submit".into(),
             }],
         };
         let mut actions = Vec::new();
+        let mut painted = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui, &palette, &card, 400.0, None, &mut actions);
+            });
+            out.textures_delta.clear();
+            painted = out.shapes;
+        }
+        let frame = Frame1 {
+            shapes: painted.into_iter().map(|c| c.shape).collect(),
+            textures: 0,
+        };
+        let texts = texts(&frame);
+        assert!(texts.iter().any(|(t, _)| t == HINT));
+        assert!(!texts.iter().any(|(t, _)| t == "Submit"));
+    }
+
+    #[test]
+    fn auto_columns_take_their_text_width_and_stretch_takes_the_rest() {
+        let ctx = new_ctx();
+        let col = |width, items| Column { width, items };
+        let card = Card {
+            body: vec![Element::Columns(vec![
+                col(
+                    ColumnWidth::Auto,
+                    vec![Element::Image {
+                        alt: None,
+                        url: None,
+                        width: None,
+                        height: Some(20),
+                    }],
+                ),
+                col(ColumnWidth::Auto, vec![text("short")]),
+                col(ColumnWidth::Weight(1), vec![text("rest")]),
+            ])],
+            actions: vec![],
+        };
+        let mut actions = Vec::new();
         run(&ctx, &card, vec![], &mut actions);
-        let painted = texts(&run(&ctx, &card, vec![], &mut actions));
-        let hints = painted.iter().filter(|(t, _)| t == HINT).count();
-        assert_eq!(hints, 2);
-        assert!(!painted.iter().any(|(t, _)| t == "Submit"));
+        let frame = run(&ctx, &card, vec![], &mut actions);
+        let short = pos_of(&frame, "short").unwrap();
+        let rest = pos_of(&frame, "rest").unwrap();
+        // "short" starts right after the 20-point image, not a third in.
+        assert!(short.x < 100.0, "{short:?}");
+        assert!(rest.x > short.x && rest.x < 200.0, "{rest:?}");
+    }
+
+    #[test]
+    fn column_widths_fit_the_room() {
+        let ctx = new_ctx();
+        let col = |width| Column {
+            width,
+            items: vec![text("a fairly long line of text in an auto column")],
+        };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let widths = column_widths(
+                ui,
+                &[
+                    col(ColumnWidth::Auto),
+                    col(ColumnWidth::Auto),
+                    col(ColumnWidth::Weight(1)),
+                ],
+                300.0,
+            );
+            let total: f32 = widths.iter().sum::<f32>() + 2.0 * GAP;
+            assert!(total <= 300.0 + 0.5, "{widths:?}");
+            assert!(widths.iter().all(|w| *w >= MIN_COLUMN), "{widths:?}");
+
+            let widths = column_widths(
+                ui,
+                &[col(ColumnWidth::Weight(1)), col(ColumnWidth::Weight(3))],
+                400.0 + GAP,
+            );
+            assert_eq!(widths, [100.0, 300.0]);
+            let widths = column_widths(ui, &[col(ColumnWidth::Pixels(50))], 400.0);
+            assert_eq!(widths, [50.0]);
+        });
+        out.textures_delta.clear();
     }
 
     #[test]
@@ -641,7 +1104,16 @@ mod tests {
         let card = Card {
             body: vec![
                 Element::Facts(vec![("Owner".into(), "Ana".into())]),
-                Element::Columns(vec![vec![text("left")], vec![text("right")]]),
+                Element::Columns(vec![
+                    Column {
+                        width: ColumnWidth::Weight(1),
+                        items: vec![text("left")],
+                    },
+                    Column {
+                        width: ColumnWidth::Auto,
+                        items: vec![text("right")],
+                    },
+                ]),
                 Element::Container(vec![text("inside")]),
             ],
             actions: vec![],

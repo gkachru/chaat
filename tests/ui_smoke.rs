@@ -8244,9 +8244,10 @@ fn card_facts_keep_titles_whole_in_tight_rows() {
                 width < 1000.0 || owner.center().y - build.center().y < 30.0, // narrow: values wrap
                 "fact rows are tight ({theme:?}, {width}): {build:?} {owner:?}"
             );
+            // The placeholder itself opens the image; no separate link.
             assert!(
-                has_text(&h, "Open image"),
-                "the image link says what it opens ({theme:?}, {width})"
+                has_text(&h, "Burndown chart") && !has_text(&h, "Open image"),
+                "the image placeholder is labelled ({theme:?}, {width})"
             );
         }
     }
@@ -11364,7 +11365,7 @@ fn card_frame(
         ..Default::default()
     };
     let mut out = ctx.run_ui(input, |ui| {
-        chaat::ui::cards::show(ui, palette, card, width - 40.0, actions);
+        chaat::ui::cards::show(ui, palette, card, width - 40.0, None, actions);
     });
     out.textures_delta.clear();
     out.shapes.into_iter().map(|c| c.shape).collect()
@@ -11929,4 +11930,37 @@ fn a_failed_digest_offers_retry_and_nothing_is_sent_without_a_click() {
     assert!(!find_text(&h, "The model server did not answer in time.").is_empty());
     click_text(&mut h, "Retry");
     assert!(h.app.summaries.digest.as_ref().is_some_and(|d| d.busy()));
+}
+
+/// The right edge of the widest framed shape painted: posts, cards, chips.
+fn rightmost_rect(shapes: &[egui::epaint::ClippedShape]) -> f32 {
+    fn walk(s: &egui::epaint::Shape, right: &mut f32) {
+        match s {
+            egui::epaint::Shape::Vec(list) => list.iter().for_each(|s| walk(s, right)),
+            egui::epaint::Shape::Rect(r) if r.stroke.width > 0.0 => {
+                *right = right.max(r.rect.right())
+            }
+            _ => {}
+        }
+    }
+    let mut right = 0.0_f32;
+    shapes.iter().for_each(|c| walk(&c.shape, &mut right));
+    right
+}
+
+#[test]
+fn channel_posts_keep_their_right_edge_in_the_window() {
+    let mut h = Harness::new();
+    let channel = ConversationId::Channel {
+        team: "t-eng".into(),
+        channel: "19:eng-desktop@thread.tacv2".into(),
+    };
+    h.act(Action::OpenConversation(channel));
+    h.frames(3);
+    let first = rightmost_rect(&h.shapes);
+    h.frames(40);
+    let later = rightmost_rect(&h.shapes);
+    assert!(first > 0.0);
+    assert_eq!(first, later, "posts grew wider frame by frame");
+    assert!(later <= h.size.x - 14.0, "{later} past {}", h.size.x);
 }

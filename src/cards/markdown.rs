@@ -1,8 +1,12 @@
 //! The Markdown subset Microsoft documents for an Adaptive Card TextBlock in
 //! Teams: bold `**x**`, italic `_x_`, bulleted lists (`- `), numbered lists
-//! (`1. `) and links `[text](url)`. Headers, tables, images, code, quotes and
-//! strikethrough are not supported and stay literal, and so does any marker
-//! without its partner. Pure text in, lines out: no URL is ever fetched here.
+//! (`1. `) and links `[text](url)`. Headings (`# ` to `###### `) are not in
+//! that subset, but bots send them and Teams draws them, so their line shows
+//! bold without the marks. Tables, images, code, quotes and strikethrough
+//! are not supported and stay literal, and so does any marker without its
+//! partner. A link target has HTML entities (`&amp;`) and Markdown escapes
+//! (`\_`) undone, as Teams does. Pure text in, lines out: no URL is ever
+//! fetched here.
 
 /// A run of text with one look.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,9 +55,10 @@ pub fn parse(text: &str) -> Vec<Line> {
             }
             continue;
         }
+        let (heading, trimmed) = heading(trimmed);
         let (list, rest) = list_marker(trimmed);
         let mut spans = Vec::new();
-        inline(rest, false, false, None, &mut spans);
+        inline(rest, heading, false, None, &mut spans);
         lines.push(Line { list, spans });
     }
     while lines.last().is_some_and(Line::is_blank) {
@@ -78,6 +83,57 @@ pub fn plain(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `### Title`: whether the line is a heading, and its text without the
+/// marks. `#hashtag` and a lone `#` are not headings.
+fn heading(line: &str) -> (bool, &str) {
+    let marks = line.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&marks)
+        && let Some(rest) = line[marks..].strip_prefix(' ')
+    {
+        let rest = rest.trim();
+        if !rest.is_empty() {
+            return (true, rest);
+        }
+    }
+    (false, line)
+}
+
+/// A link target as Teams reads it: `&amp;` and the other basic HTML
+/// entities decoded, and `\` before punctuation dropped.
+fn clean_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    let mut rest = url;
+    while let Some(c) = rest.chars().next() {
+        if c == '\\'
+            && let Some(next) = rest[1..].chars().next()
+            && next.is_ascii_punctuation()
+        {
+            out.push(next);
+            rest = &rest[1 + next.len_utf8()..];
+            continue;
+        }
+        if c == '&' {
+            let decoded = [
+                ("&amp;", '&'),
+                ("&lt;", '<'),
+                ("&gt;", '>'),
+                ("&quot;", '"'),
+                ("&#39;", '\''),
+            ]
+            .into_iter()
+            .find(|(entity, _)| rest.starts_with(entity));
+            if let Some((entity, ch)) = decoded {
+                out.push(ch);
+                rest = &rest[entity.len()..];
+                continue;
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 fn list_marker(line: &str) -> (ListKind, &str) {
@@ -176,10 +232,11 @@ fn inline(s: &str, bold: bool, italic: bool, link: Option<&str>, out: &mut Vec<S
             && before != Some('!')
             && let Some((len, text, url)) = link_at(rest)
         {
-            if allowed_link(url) {
+            let url = clean_url(url);
+            if allowed_link(&url) {
                 push(out, &literal, bold, italic, link);
                 literal.clear();
-                inline(text, bold, italic, Some(url), out);
+                inline(text, bold, italic, Some(&url), out);
             } else {
                 literal.push_str(&rest[..len]);
             }
@@ -438,13 +495,43 @@ mod tests {
         assert_eq!(plain("**a** _b_ [c](https://x.test)"), "a b c");
         assert_eq!(plain("- **x**\n2. [y](https://x.test)"), "- x\n2. y");
         assert_eq!(plain("2 ** 3, snake_case"), "2 ** 3, snake_case");
-        assert_eq!(plain("# not a header |a|b|"), "# not a header |a|b|");
+        assert_eq!(plain("# a heading |a|b|"), "a heading |a|b|");
+        assert_eq!(plain("#tag |a|b|"), "#tag |a|b|");
+    }
+
+    #[test]
+    fn headings_are_bold_without_marks() {
+        assert_eq!(one("### Important"), [span("Important", true, false, None)]);
+        assert_eq!(
+            one("# See [docs](https://x.test)"),
+            [
+                span("See ", true, false, None),
+                span("docs", true, false, Some("https://x.test"))
+            ]
+        );
+        assert_eq!(one("#"), [span("#", false, false, None)]);
+        assert_eq!(plain("## Title\nbody"), "Title\nbody");
+    }
+
+    #[test]
+    fn link_targets_decode_entities_and_escapes() {
+        assert_eq!(
+            one(r"[Error](https://x.sentry.io/i/1/?referrer=teams&amp;notification\_uuid=df7f)"),
+            [span(
+                "Error",
+                false,
+                false,
+                Some("https://x.sentry.io/i/1/?referrer=teams&notification_uuid=df7f")
+            )]
+        );
+        assert_eq!(clean_url(r"a\b&amp;c&lt;&unknown;"), r"a\b&c<&unknown;");
     }
 
     #[test]
     fn other_markdown_stays_literal() {
         for text in [
-            "# Header",
+            "#hashtag",
+            "####### seven",
             "`code`",
             "> quote",
             "~~gone~~",

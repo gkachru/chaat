@@ -609,7 +609,12 @@ pub(super) fn body(
             AttachmentKind::File => file_chip(ui, app, attachment, actions),
             AttachmentKind::Card => {
                 if let Some(card) = attachment.content.as_deref().and_then(crate::cards::parse) {
-                    crate::ui::cards::show(ui, palette, &card, width, actions);
+                    let link = crate::app::message_link(
+                        conversation,
+                        &message.id,
+                        message.web_url.as_deref(),
+                    );
+                    crate::ui::cards::show(ui, palette, &card, width, link.as_deref(), actions);
                     continue;
                 }
                 ui.label(
