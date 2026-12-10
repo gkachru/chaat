@@ -39,8 +39,11 @@ pub(super) fn thread_card(
             bottom: 8,
         })
         .show(ui, |ui| {
-            ui.set_width(width - 26.0);
-            let inner_width = width - 26.0;
+            // Margins (12 + 14) and the stroke (1 a side): a card wider
+            // than its row widens the scroll area, and the next frame's
+            // row with it, until the right edge leaves the window.
+            let inner_width = width - 28.0;
+            ui.set_width(inner_width);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 widgets::avatar(ui, app, root.author_id.as_deref(), &root.author, 34.0, true);
