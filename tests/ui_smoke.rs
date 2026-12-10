@@ -11816,6 +11816,35 @@ fn a_failed_summary_shows_the_error_with_retry() {
     }
 }
 
+#[test]
+fn summarize_all_hides_while_only_closed_muted_cards_are_listed() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let what = format!("{width} {theme:?}");
+            let mut h = open_unread_with_model(width, &theme, &[long_text()]);
+            assert!(!find_text(&h, "Summarize all").is_empty(), "{what}");
+            // Every card muted, in every account, the group closed:
+            // nothing to summarize.
+            let accounts = std::iter::once(&*h.app).chain(h.app.accounts.iter());
+            let (mut chats, mut channels) = (Vec::new(), Vec::new());
+            for account in accounts {
+                chats.extend(account.chats.iter().map(|c| c.id.clone()));
+                channels.extend(account.channels.values().flatten().map(|c| c.id.clone()));
+            }
+            h.app.settings.notify.muted_chats.extend(chats);
+            h.app.settings.notify.muted_channels.extend(channels);
+            h.app.unread_view.muted_open = false;
+            h.frames(2);
+            assert!(find_text(&h, "Summarize all").is_empty(), "{what}");
+            // Opened, the muted cards count again.
+            h.app.unread_view.muted_open = true;
+            h.frames(2);
+            assert!(!find_text(&h, "Summarize all").is_empty(), "{what}");
+            assert_text_fits(&h, width, &what);
+        }
+    }
+}
+
 /// Summarize all on the on-call card, answered: the digest is showing.
 fn digest_harness(width: f32, theme: &ThemeChoice) -> (Harness, String) {
     let mut h = open_unread_with_model(width, theme, &[long_text()]);

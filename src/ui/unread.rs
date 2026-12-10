@@ -740,7 +740,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     actions.push(Action::OpenMarkAllRead(chats));
                 }
                 let busy = app.summaries.digest.as_ref().is_some_and(|d| d.busy());
-                if app.summaries_on() && !busy {
+                // Summarize all takes muted cards only while their group is
+                // open; with nothing else listed, it would do nothing.
+                let muted_in = app.unread_view.muted_open;
+                let any = loud
+                    .iter()
+                    .chain(muted.iter().filter(|_| muted_in))
+                    .any(|card| app.card_may_summarize(card));
+                if any && !busy {
                     let digest = widgets::pill(ui, &palette, Icon::Sparkles, "Summarize all", false)
                         .on_hover_text(
                             "Summarize the long conversations with your local model, then list what needs you",
