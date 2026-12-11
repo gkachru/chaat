@@ -1272,6 +1272,10 @@ pub enum Action {
     },
     /// Opens an image already registered in the interface's local cache.
     PreviewImage(String),
+    /// Shows a message image in the viewer, by source URL (the film strip).
+    ViewImage(String),
+    /// Moves the viewer to the previous (-1) or next (1) image of the album.
+    StepImage(i8),
     /// Adds files (picked or dropped) to the open conversation's draft.
     AddFiles(Vec<std::path::PathBuf>),
     /// Removes a file from the draft, by position.

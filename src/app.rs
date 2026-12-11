@@ -37,6 +37,8 @@ pub const UNREAD_FETCH_LIMIT: usize = 20;
 
 mod actions;
 mod agents;
+mod album;
+pub use album::images_of;
 mod calls;
 mod chat_actions;
 mod chat_events;
@@ -251,6 +253,16 @@ impl Draft {
     }
 }
 
+/// What the image viewer shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// A picture already in the image cache (a draft or a send): its URI.
+    Local(String),
+    /// A message's inline image, by source URL. The viewer steps through
+    /// the open conversation's album (`Account::album`) from it.
+    Message(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Switcher,
@@ -260,7 +272,7 @@ pub enum Overlay {
     Consent(&'static str),
     /// A join link as a QR code, to join on a phone.
     JoinOnPhone(String),
-    ImagePreview(String),
+    ImagePreview(Preview),
     /// Add people to a group chat (chat id).
     AddPeople(String),
     /// Leave a group chat (chat id): a confirmation, or an explanation of the
@@ -2003,6 +2015,8 @@ impl App {
                 ctx.request_repaint();
             }
             Action::PreviewImage(uri) => self.apply_preview_image(uri, ctx),
+            Action::ViewImage(src) => self.apply_view_image(src, ctx),
+            Action::StepImage(step) => self.apply_step_image(step, ctx),
             Action::SearchMessages(query) => self.apply_search_messages(query),
             Action::OpenSettings => {
                 let page = self.last_settings_page;

@@ -4,18 +4,22 @@
 use egui::{CornerRadius, Frame, Key, Margin, Modifiers, Sense, Stroke, vec2};
 
 use super::widgets::{self, PointerControls as _};
-use crate::app::{App, Overlay};
+use crate::app::{App, Image, Overlay, Preview};
 use crate::model::{Action, ConversationId, Member, SearchHit, StatusExpiry};
 use crate::theme::{self, Icon};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    if !matches!(app.overlay, Some(Overlay::ImagePreview(_))) {
+        // Opened again, the film strip centres on its image afresh.
+        ctx.data_mut(|d| d.remove::<String>(strip_centred_id()));
+    }
     match app.overlay.clone() {
         Some(Overlay::Switcher) => switcher(app, ctx),
         Some(Overlay::NewChat) => new_chat(app, ctx),
         Some(Overlay::StatusMessage) => status_message(app, ctx),
         Some(Overlay::Consent(scope)) => consent(app, ctx, scope),
         Some(Overlay::JoinOnPhone(url)) => join_on_phone(app, ctx, &url),
-        Some(Overlay::ImagePreview(uri)) => image_preview(app, ctx, &uri),
+        Some(Overlay::ImagePreview(preview)) => image_preview(app, ctx, &preview),
         Some(Overlay::AddPeople(chat)) => add_people(app, ctx, &chat),
         Some(Overlay::LeaveChat(chat)) => leave_chat(app, ctx, &chat),
         Some(Overlay::MarkAllRead(chats)) => mark_all_read(app, ctx, chats),
@@ -23,24 +27,92 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn image_preview(app: &mut App, ctx: &egui::Context, uri: &str) {
+/// Height of the film strip under the picture.
+const STRIP: f32 = 72.0;
+/// Side of a film strip tile.
+const THUMB: f32 = 56.0;
+const STRIP_GAP: f32 = 6.0;
+/// Side of the previous and next buttons over the picture.
+const STEP_BUTTON: f32 = 36.0;
+/// The least height the picture keeps when the film strip shows; a shorter
+/// window leaves the strip out.
+const MIN_STAGE: f32 = 80.0;
+
+/// The film strip is centred on the current image once each time the image
+/// changes, not every frame, so it can still be scrolled by hand.
+fn strip_centred_id() -> egui::Id {
+    egui::Id::new("image-preview-strip-centred")
+}
+
+fn image_preview(app: &mut App, ctx: &egui::Context, preview: &Preview) {
     let palette = app.palette;
     let viewport = ctx.content_rect();
     let width = (viewport.width() - 32.0).clamp(240.0, 960.0);
     let height = (viewport.height() - 152.0).max(120.0);
-    let zoom_id = egui::Id::new("image-preview-actual-size").with(uri);
+    // A message image is shown by its source URL; its picture is ready once
+    // the backend answered `LoadMedia`.
+    let (uri, src) = match preview {
+        Preview::Local(uri) => (Some(uri.clone()), None),
+        Preview::Message(src) => (
+            match app.media.get(src) {
+                Some(Image::Ready(uri)) => Some(uri.clone()),
+                _ => None,
+            },
+            Some(src.as_str()),
+        ),
+    };
+    let missing = src.is_some_and(|src| matches!(app.media.get(src), Some(Image::Missing)));
+    let album = if src.is_some() {
+        app.album()
+    } else {
+        Vec::new()
+    };
+    let position = src.and_then(|src| album.iter().position(|item| item == src));
+    // More than one image to step through: the keys, the edge buttons and
+    // the count work whenever there is; the strip itself needs room under a
+    // picture of at least MIN_STAGE.
+    let browsable = position.is_some() && album.len() > 1;
+    let strip = browsable && height >= STRIP + MIN_STAGE;
+    let key = src.or(uri.as_deref()).unwrap_or_default().to_owned();
+    let zoom_id = egui::Id::new("image-preview-actual-size").with(&key);
+    let scroll_height = if strip { height - STRIP } else { height };
     // Both draft and message images are already in egui's local byte cache.
     // Use decoded dimensions, not the message HTML's thumbnail dimensions.
-    let loaded = egui::Image::new(crate::images::original(uri))
-        .load_for_size(ctx, vec2(width - 32.0, height));
+    let loaded = uri.as_ref().map(|uri| {
+        egui::Image::new(crate::images::original(uri))
+            .load_for_size(ctx, vec2(width - 32.0, scroll_height))
+    });
+    let texture = match &loaded {
+        Some(Ok(egui::load::TexturePoll::Ready { texture })) => Some(*texture),
+        _ => None,
+    };
+    let unavailable = missing || matches!(loaded, Some(Err(_)));
     let mut actual_size = ctx.data(|d| d.get_temp::<bool>(zoom_id)).unwrap_or(false);
     let mut actions = Vec::new();
+    if let Some(index) = position.filter(|_| browsable) {
+        // Left and Right step through the album, unless a field has the keys.
+        let typing = ctx.egui_wants_keyboard_input();
+        if !typing {
+            ctx.input_mut(|input| {
+                if index > 0 && input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                    actions.push(Action::StepImage(-1));
+                }
+                if index + 1 < album.len() && input.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                    actions.push(Action::StepImage(1));
+                }
+            });
+        }
+    }
     let close = modal(palette, ctx, "image-preview", width, 24.0, |ui| {
         ui.set_height(height + 96.0);
         Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
             ui.horizontal(|ui| {
+                let title = match position.filter(|_| browsable) {
+                    Some(index) => format!("Image {} of {}", index + 1, album.len()),
+                    None => "Image preview".to_owned(),
+                };
                 ui.label(
-                    egui::RichText::new("Image preview")
+                    egui::RichText::new(title)
                         .font(theme::semibold(15.0))
                         .color(palette.text),
                 );
@@ -53,7 +125,7 @@ fn image_preview(app: &mut App, ctx: &egui::Context, uri: &str) {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut actual_size, false, "Fit");
                 ui.selectable_value(&mut actual_size, true, "100%");
-                if let Ok(egui::load::TexturePoll::Ready { texture }) = &loaded {
+                if let Some(texture) = &texture {
                     ui.label(
                         egui::RichText::new(format!(
                             "{} × {}",
@@ -65,21 +137,21 @@ fn image_preview(app: &mut App, ctx: &egui::Context, uri: &str) {
                 }
             });
             ui.add_space(8.0);
-            egui::ScrollArea::both()
-                .id_salt(("image-preview-scroll", uri, actual_size))
-                .max_height(height)
+            let stage = egui::ScrollArea::both()
+                .id_salt(("image-preview-scroll", &key, actual_size))
+                .max_height(scroll_height)
                 .auto_shrink([false, false])
                 // Drag the picture to pan around it, as image viewers do; egui
                 // only drags to scroll on touch screens by default.
                 .scroll_source(egui::scroll_area::ScrollSource::ALL)
                 .show_viewport(ui, |ui, viewport| {
                     let available = viewport.size();
-                    let Ok(egui::load::TexturePoll::Ready { texture }) = &loaded else {
+                    let Some(texture) = &texture else {
                         let (canvas, _) = ui.allocate_exact_size(available, Sense::hover());
                         ui.painter().text(
                             canvas.center(),
                             egui::Align2::CENTER_CENTER,
-                            if loaded.is_err() {
+                            if unavailable {
                                 "Image unavailable"
                             } else {
                                 "Loading image…"
@@ -117,6 +189,20 @@ fn image_preview(app: &mut App, ctx: &egui::Context, uri: &str) {
                     egui::Image::from_texture(*texture)
                         .paint_at(ui, egui::Rect::from_center_size(canvas.center(), size));
                 });
+            if let Some(index) = position.filter(|_| browsable) {
+                step_buttons(
+                    ui,
+                    &palette,
+                    stage.inner_rect,
+                    index,
+                    album.len(),
+                    &mut actions,
+                );
+                if strip {
+                    ui.add_space(8.0);
+                    film_strip(ui, app, &album, index, &mut actions);
+                }
+            }
         });
     });
     ctx.data_mut(|d| d.insert_temp(zoom_id, actual_size));
@@ -124,6 +210,208 @@ fn image_preview(app: &mut App, ctx: &egui::Context, uri: &str) {
         actions.push(Action::CloseOverlay);
     }
     app.actions.extend(actions);
+}
+
+/// Previous and next buttons at the picture's edges while the pointer is
+/// over it. None past either end: stepping stops there.
+fn step_buttons(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    stage: egui::Rect,
+    index: usize,
+    count: usize,
+    actions: &mut Vec<Action>,
+) {
+    if stage.width() < 4.0 * STEP_BUTTON || !ui.rect_contains_pointer(stage) {
+        return;
+    }
+    for (step, icon, hint, x) in [
+        (
+            -1i8,
+            Icon::ChevronLeft,
+            "Previous image (Left arrow)",
+            stage.left() + 8.0 + STEP_BUTTON / 2.0,
+        ),
+        (
+            1i8,
+            Icon::ChevronRight,
+            "Next image (Right arrow)",
+            stage.right() - 8.0 - STEP_BUTTON / 2.0,
+        ),
+    ] {
+        let shown = if step < 0 {
+            index > 0
+        } else {
+            index + 1 < count
+        };
+        if !shown {
+            continue;
+        }
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(x, stage.center().y),
+            egui::Vec2::splat(STEP_BUTTON),
+        );
+        let response = ui
+            .interact(
+                rect,
+                ui.id().with(("image-preview-step", step)),
+                Sense::click(),
+            )
+            .on_hover_text(hint)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let fill = if response.hovered() || response.has_focus() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        ui.painter()
+            .circle_filled(rect.center(), STEP_BUTTON / 2.0, fill);
+        ui.painter().circle_stroke(
+            rect.center(),
+            STEP_BUTTON / 2.0,
+            Stroke::new(1.0, palette.outline),
+        );
+        icon.image(palette.text, 18.0).paint_at(
+            ui,
+            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0)),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
+        widgets::on_click(&response, actions, Action::StepImage(step));
+    }
+}
+
+/// The album along the bottom: a square tile per image, the current one
+/// ringed. A tile in view asks for its picture like an inline image does.
+fn film_strip(
+    ui: &mut egui::Ui,
+    app: &App,
+    album: &[String],
+    current: usize,
+    actions: &mut Vec<Action>,
+) {
+    let palette = app.palette;
+    let centred = strip_centred_id();
+    let last: Option<String> = ui.ctx().data(|d| d.get_temp(centred));
+    let moved = last.as_deref() != Some(album[current].as_str());
+    if moved {
+        let src = album[current].clone();
+        ui.ctx().data_mut(|d| d.insert_temp(centred, src));
+    }
+    let row = album.len() as f32 * THUMB + album.len().saturating_sub(1) as f32 * STRIP_GAP;
+    let pad = ((ui.available_width() - row) * 0.5).max(0.0);
+    egui::ScrollArea::horizontal()
+        .id_salt("image-preview-strip")
+        .max_height(STRIP - 8.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(pad);
+                for (index, src) in album.iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(STRIP_GAP);
+                    }
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::Vec2::splat(THUMB), Sense::click());
+                    if moved && index == current {
+                        // Keep the image being looked at in the middle of the
+                        // strip as the album is stepped through.
+                        ui.scroll_to_rect_animation(
+                            rect,
+                            Some(egui::Align::Center),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                    }
+                    if ui.is_rect_visible(rect) {
+                        // Not on the frame the strip centres: what is in view
+                        // changes once the scroll applies.
+                        let load = !moved;
+                        strip_tile(ui, app, src, rect, index == current, load, actions);
+                    }
+                    let label = format!("Image {} of {}", index + 1, album.len());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::Button,
+                            true,
+                            index == current,
+                            &label,
+                        )
+                    });
+                    widgets::hover_wash(ui, &palette, &response, 6);
+                    let response = response
+                        .on_hover_text(label)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if response.clicked() && index != current {
+                        actions.push(Action::ViewImage(src.clone()));
+                    }
+                }
+                ui.add_space(pad);
+            });
+        });
+}
+
+fn strip_tile(
+    ui: &egui::Ui,
+    app: &App,
+    src: &str,
+    rect: egui::Rect,
+    current: bool,
+    load: bool,
+    actions: &mut Vec<Action>,
+) {
+    let palette = app.palette;
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+    match app.media.get(src) {
+        Some(Image::Ready(uri)) => {
+            let image = egui::Image::new(crate::images::cropped(uri));
+            if let Ok(egui::load::TexturePoll::Ready { texture }) =
+                image.load_for_size(ui.ctx(), rect.size())
+            {
+                // Crop the longer side instead of squeezing the picture into
+                // the square.
+                let size = texture.size.max(egui::Vec2::splat(1.0));
+                let uv = egui::Vec2::splat(size.min_elem()) / size;
+                image
+                    .uv(egui::Rect::from_center_size(egui::pos2(0.5, 0.5), uv))
+                    .corner_radius(6)
+                    .paint_at(ui, rect);
+            }
+            let ppp = ui.ctx().pixels_per_point();
+            if load
+                && crate::images::needs_source(
+                    ui.ctx(),
+                    uri,
+                    egui::load::SizeHint::Size {
+                        width: (rect.width() * ppp).ceil() as u32,
+                        height: (rect.height() * ppp).ceil() as u32,
+                        maintain_aspect_ratio: true,
+                    },
+                )
+            {
+                actions.push(Action::LoadMedia(src.to_owned()));
+            }
+        }
+        Some(Image::Loading) => {}
+        Some(Image::Missing) => {
+            Icon::Image.image(palette.dim, 20.0).paint_at(
+                ui,
+                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0)),
+            );
+        }
+        // Not asked for yet: the tile is in view, so ask once (`LoadMedia`
+        // marks it loading).
+        None if load => actions.push(Action::LoadMedia(src.to_owned())),
+        None => {}
+    }
+    if current {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 fn modal(

@@ -2,7 +2,7 @@
 //! window: layout must not panic, actions must apply, and each view must
 //! draw something.
 
-use chaat::app::{App, Overlay, PluginsView};
+use chaat::app::{App, Overlay, PluginsView, Preview};
 use chaat::backend::{AuthStatus, Waker};
 use chaat::model::{Action, AgentAction, ConversationId, PluginAction, Section, SettingsPage};
 use chaat::model::{Availability, MentionRef};
@@ -842,7 +842,10 @@ fn clicking_received_images_opens_the_shared_viewer_at_their_original_size() {
                 assert_eq!(thumbnail.size(), egui::vec2(120.0, 80.0));
                 h.click(thumbnail.center());
                 h.wait_for_images();
-                assert_eq!(h.app.overlay, Some(Overlay::ImagePreview(uri.clone())));
+                assert_eq!(
+                    h.app.overlay,
+                    Some(Overlay::ImagePreview(Preview::Message(url.into())))
+                );
                 let zoom = painted_shapes(&h)
                     .into_iter()
                     .find_map(|shape| match shape {
@@ -915,6 +918,178 @@ fn clicking_received_images_opens_the_shared_viewer_at_their_original_size() {
     }
 }
 
+/// Three image messages in the open chat; the first two pictures are already
+/// cached, the third is not. Returns their source URLs and egui URIs.
+fn chat_with_album(h: &mut Harness) -> (Vec<String>, Vec<Option<String>>) {
+    let chat = h.app.open.clone().unwrap();
+    let urls: Vec<String> = (1..=3)
+        .map(|n| {
+            format!("https://graph.microsoft.com/v1.0/chats/fixture/messages/{n}/hostedContents/1/$value")
+        })
+        .collect();
+    let mut uris = Vec::new();
+    for (n, url) in urls.iter().enumerate() {
+        if n == 2 {
+            uris.push(None);
+            continue;
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(300 + 100 * n as u32, 200, image::Rgb([0, 128, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        h.app.handle(
+            chaat::backend::AccountEvent::Media {
+                url: url.clone(),
+                bytes: Some(bytes.into_inner()),
+            },
+            &h.ctx,
+        );
+        let chaat::app::Image::Ready(uri) = h.app.media[url].clone() else {
+            panic!("fixture image is registered");
+        };
+        uris.push(Some(uri));
+    }
+    let messages = &mut h.app.conversations.get_mut(&chat).unwrap().messages;
+    let template = messages.last().unwrap().clone();
+    for (n, url) in urls.iter().enumerate() {
+        let mut message = template.clone();
+        message.id = format!("album-{n}");
+        message.created += 1 + n as i64;
+        message.body =
+            chaat::html::parse(&format!("<img src=\"{url}\" width=\"120\" height=\"80\">"));
+        messages.push(message);
+    }
+    (urls, uris)
+}
+
+fn viewer_shows(h: &Harness, url: &str) -> bool {
+    h.app.overlay == Some(Overlay::ImagePreview(Preview::Message(url.into())))
+}
+
+#[test]
+fn the_image_viewer_steps_through_the_chats_images_on_a_film_strip() {
+    for width in [720.0, 1280.0] {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut h = themed(&theme, width);
+            let (urls, uris) = chat_with_album(&mut h);
+            h.wait_for_images();
+            h.act(Action::PreviewImage(uris[1].clone().unwrap()));
+            h.wait_for_images();
+            assert!(viewer_shows(&h, &urls[1]), "opens on the clicked image");
+            assert!(!find_text(&h, "Image 2 of 3").is_empty(), "title counts");
+            // The strip's tile for the uncached picture asked for it once.
+            assert!(h.app.media.contains_key(&urls[2]));
+
+            press(&mut h, egui::Key::ArrowRight);
+            assert!(viewer_shows(&h, &urls[2]));
+            assert!(!find_text(&h, "Image 3 of 3").is_empty());
+            press(&mut h, egui::Key::ArrowRight);
+            assert!(viewer_shows(&h, &urls[2]), "stops at the newest image");
+
+            // Clicking the first tile of the strip shows that image.
+            h.wait_for_images();
+            let tile = cached_image_shapes(&h, uris[0].as_ref().unwrap())
+                .into_iter()
+                .map(|shape| shape.rect)
+                .find(|rect| rect.size() == egui::vec2(56.0, 56.0))
+                .expect("the first image has a square strip tile");
+            h.click(tile.center());
+            assert!(viewer_shows(&h, &urls[0]));
+            press(&mut h, egui::Key::ArrowLeft);
+            assert!(viewer_shows(&h, &urls[0]), "stops at the oldest image");
+            press(&mut h, egui::Key::ArrowRight);
+            assert!(viewer_shows(&h, &urls[1]));
+
+            h.act(Action::CloseOverlay);
+            assert_eq!(h.app.overlay, None);
+        }
+    }
+}
+
+/// Centres of the round previous and next buttons painted over the picture.
+fn step_button_centres(h: &Harness) -> Vec<egui::Pos2> {
+    let mut centres: Vec<egui::Pos2> = painted_shapes(h)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::epaint::Shape::Circle(circle) if (circle.radius - 18.0).abs() < 0.01 => {
+                Some(circle.center)
+            }
+            _ => None,
+        })
+        .collect();
+    centres.dedup();
+    centres.sort_by(|a, b| a.x.total_cmp(&b.x));
+    centres
+}
+
+#[test]
+fn the_image_viewers_edge_buttons_step_and_a_missing_image_says_so() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut h = themed(&theme, 1280.0);
+        let (urls, uris) = chat_with_album(&mut h);
+        h.act(Action::PreviewImage(uris[1].clone().unwrap()));
+        h.wait_for_images();
+        assert!(step_button_centres(&h).is_empty(), "hidden until hovered");
+        let picture = cached_image_shapes(&h, uris[1].as_ref().unwrap())
+            .into_iter()
+            .map(|shape| shape.rect)
+            .max_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap();
+        h.frame_with(vec![egui::Event::PointerMoved(picture.center())]);
+        h.frames(2);
+        let buttons = step_button_centres(&h);
+        assert_eq!(buttons.len(), 2, "previous and next over the middle image");
+        h.click(buttons[1]);
+        assert!(viewer_shows(&h, &urls[2]));
+        // The demo backend has no bytes for the third picture.
+        assert!(!find_text(&h, "Image unavailable").is_empty());
+        h.frame_with(vec![egui::Event::PointerMoved(picture.center())]);
+        h.frames(2);
+        assert_eq!(step_button_centres(&h).len(), 1, "no next on the last");
+        h.click(step_button_centres(&h)[0]);
+        assert!(viewer_shows(&h, &urls[1]));
+    }
+}
+
+#[test]
+fn a_short_window_leaves_the_film_strip_out_but_still_steps() {
+    let mut h = themed(&ThemeChoice::Dark, 720.0);
+    h.size.y = 280.0;
+    h.frames(3);
+    let (urls, uris) = chat_with_album(&mut h);
+    h.act(Action::PreviewImage(uris[1].clone().unwrap()));
+    h.wait_for_images();
+    assert!(!find_text(&h, "Image 2 of 3").is_empty());
+    assert!(
+        !cached_image_shapes(&h, uris[0].as_ref().unwrap())
+            .iter()
+            .any(|shape| shape.rect.size() == egui::vec2(56.0, 56.0)),
+        "no strip tiles"
+    );
+    press(&mut h, egui::Key::ArrowLeft);
+    assert!(viewer_shows(&h, &urls[0]));
+}
+
+#[test]
+fn a_chat_with_one_image_shows_no_film_strip() {
+    let mut h = themed(&ThemeChoice::Dark, 1280.0);
+    let (urls, uris) = chat_with_album(&mut h);
+    let chat = h.app.open.clone().unwrap();
+    h.app
+        .conversations
+        .get_mut(&chat)
+        .unwrap()
+        .messages
+        .retain(|message| !message.id.starts_with("album-") || message.id == "album-0");
+    h.act(Action::PreviewImage(uris[0].clone().unwrap()));
+    h.wait_for_images();
+    assert!(viewer_shows(&h, &urls[0]));
+    assert!(!find_text(&h, "Image preview").is_empty());
+    assert!(find_text(&h, "Image 1 of 1").is_empty());
+    press(&mut h, egui::Key::ArrowRight);
+    assert!(viewer_shows(&h, &urls[0]));
+}
+
 #[test]
 fn clicking_an_optimistic_image_message_opens_the_same_viewer_as_its_draft() {
     let mut h = Harness::new();
@@ -943,7 +1118,10 @@ fn clicking_an_optimistic_image_message_opens_the_same_viewer_as_its_draft() {
     h.wait_for_images();
     let thumbnail = image_shapes(&h, &image)[0].rect;
     h.click(thumbnail.center());
-    assert_eq!(h.app.overlay, Some(Overlay::ImagePreview(image.uri())));
+    assert_eq!(
+        h.app.overlay,
+        Some(Overlay::ImagePreview(Preview::Message(image.uri())))
+    );
 }
 
 fn image_clips(
@@ -1017,7 +1195,7 @@ fn composer_images_have_usable_thumbnails_and_open_full_previews() {
                 h.click(rect.center());
                 h.wait_for_images();
                 assert!(
-                    matches!(&h.app.overlay, Some(Overlay::ImagePreview(shown)) if shown == &image.uri())
+                    matches!(&h.app.overlay, Some(Overlay::ImagePreview(Preview::Local(shown))) if shown == &image.uri())
                 );
                 let fitted = image_shapes(&h, &image).last().unwrap().rect;
                 // Painting snaps to pixels, which matters for a very thin

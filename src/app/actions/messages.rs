@@ -227,28 +227,40 @@ impl App {
         }
     }
 
+    /// Puts a draft or sending image's bytes back in the image cache after
+    /// eviction. False when `uri` is not one of them.
+    pub(in crate::app) fn restore_local_image(&self, uri: &str, ctx: &egui::Context) -> bool {
+        let local = self
+            .accounts
+            .iter()
+            .flat_map(|a| {
+                a.drafts
+                    .values()
+                    .flat_map(|d| &d.images)
+                    .chain(a.pending_sends.values().flat_map(|s| &s.images))
+            })
+            .find(|image| image.uri() == uri)
+            .cloned();
+        let Some(image) = local else { return false };
+        crate::images::include(ctx, uri.to_owned(), image.png);
+        true
+    }
+
     pub(in crate::app) fn apply_preview_image(&mut self, uri: String, ctx: &egui::Context) {
         if !crate::images::contains(ctx, &uri) {
-            let local = self
-                .accounts
-                .iter()
-                .flat_map(|a| {
-                    a.drafts
-                        .values()
-                        .flat_map(|d| &d.images)
-                        .chain(a.pending_sends.values().flat_map(|s| &s.images))
-                })
-                .find(|image| image.uri() == uri)
-                .cloned();
-            if let Some(image) = local {
-                crate::images::include(ctx, uri.clone(), image.png);
-            } else if let Some(url) = self.media.iter().find_map(|(url, state)| {
-                matches!(state, Image::Ready(stored) if *stored == uri).then(|| url.clone())
-            }) {
-                self.apply(Action::LoadMedia(url), ctx);
-            }
+            self.restore_local_image(&uri, ctx);
         }
-        self.overlay = Some(Overlay::ImagePreview(uri));
+        // A message's image (a sending one's too) is shown by its source
+        // URL, so the viewer can step through the conversation's album from
+        // it. Its local bytes were put back above, so nothing is fetched for it.
+        let src = self.media.iter().find_map(|(url, state)| {
+            matches!(state, Image::Ready(stored) if *stored == uri).then(|| url.clone())
+        });
+        if let Some(src) = src {
+            self.apply_view_image(src, ctx);
+            return;
+        }
+        self.overlay = Some(Overlay::ImagePreview(Preview::Local(uri)));
     }
 
     pub(in crate::app) fn apply_search_messages(&mut self, query: String) {
