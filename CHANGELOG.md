@@ -4,6 +4,16 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.11.3 (2026-12-11)
+
+### Added
+
+- The image viewer has a film strip. When you open an image in a chat
+  with more than one, every image already loaded in that chat shows
+  along the bottom, oldest first, with the current one outlined. Click
+  a tile, press Left or Right, or use the arrows at the picture's
+  edges to step through them.
+
 ## 0.11.2 (2026-12-11)
 
 ### Changed
