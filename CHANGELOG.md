@@ -4,6 +4,25 @@ What changed in each Chaat release. The release workflow copies a
 version's section into its GitHub release, so every version needs one
 here before its tag is pushed ([releasing](docs/updates.md)).
 
+## 0.11.2 (2026-12-11)
+
+### Changed
+
+- In Unread, a card you mark read (or answer with Reply) leaves the
+  list at once instead of staying dimmed until you leave the section. U
+  still brings back the last one.
+
+### Fixed
+
+- A meeting chat that another organization owns no longer shows a
+  "refused access" error every time you open it. Microsoft Graph does
+  not let Chaat read such chats, so Chaat now says so in one line under
+  the header, with Open in Teams, and stops asking.
+- Mark all read in Unread no longer leaves cards you had already marked
+  read behind.
+- The note at the bottom of the Unread list no longer touches the
+  window's bottom edge.
+
 ## 0.11.1 (2026-12-10)
 
 ### Added
