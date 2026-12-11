@@ -543,6 +543,9 @@ pub enum AccountEvent {
     },
     /// Whether channel posts can be read with the granted scopes.
     ChannelAccess(Access),
+    /// Graph refused to read this chat (403), typically a meeting chat that
+    /// another organization owns. Chaat stops asking until it restarts.
+    ChatUnreadable(String),
     Presence(Vec<(String, Presence)>),
     UserName {
         user: String,

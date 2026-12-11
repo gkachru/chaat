@@ -317,6 +317,8 @@ pub struct ErrorBody {
 pub struct ErrorDetail {
     pub code: Option<String>,
     pub message: Option<String>,
+    /// A more specific code, when Graph gives one; may nest further.
+    pub inner_error: Option<Box<ErrorDetail>>,
 }
 
 // Microsoft Search.

@@ -10,6 +10,7 @@ mod history;
 mod message;
 mod pins;
 mod recording;
+mod refused;
 mod thread;
 mod typing_line;
 
@@ -27,6 +28,7 @@ use composer::composer;
 use header::header;
 use history::history;
 use pins::pin_banner;
+use refused::refused_banner;
 
 /// Room for the avatar left of other people's messages.
 const GUTTER: f32 = 44.0;
@@ -71,6 +73,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, conversation: ConversationId) {
     header(app, ui, &conversation);
     find::show(app, ui, &conversation);
     pin_banner(app, ui, &conversation);
+    refused_banner(app, ui, &conversation);
     // egui sizes a bottom panel from its last frame and grows it downward,
     // so a composer taller or shorter than last frame's (another chat's,
     // a new line, the format bar) would sit off the window's bottom for a

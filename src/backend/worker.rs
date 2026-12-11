@@ -103,6 +103,9 @@ struct Account {
     record: AccountRecord,
     graph: Arc<Graph>,
     store: Arc<Mutex<Store>>,
+    /// Chats whose messages Graph refused (403), typically meeting chats
+    /// another organization owns. Not asked again until Chaat restarts.
+    unreadable: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 enum Internal {

@@ -433,6 +433,8 @@ pub struct Account {
     pub hidden_only: bool,
     /// Pinned messages by chat id, as Graph last listed them.
     pub pins: HashMap<String, Vec<crate::model::PinnedMessage>>,
+    /// Chats Graph refused to read (403), shown with a line saying so.
+    pub unreadable: HashSet<String>,
     /// Chats the person is hiding (`true`) or unhiding (`false`), awaiting
     /// Graph, so a stale chat list does not undo it.
     pub pending_hide: HashMap<String, bool>,
@@ -516,6 +518,7 @@ impl Account {
             unread_only: false,
             hidden_only: false,
             pins: HashMap::new(),
+            unreadable: HashSet::new(),
             pending_hide: HashMap::new(),
             groups_only: false,
             meetings_only: false,
@@ -1654,6 +1657,9 @@ impl App {
             AccountEvent::Profile(profile) => self.profile = Some(*profile),
             AccountEvent::Granted(granted) => self.handle_granted(granted),
             AccountEvent::ChannelAccess(access) => self.channel_access = access,
+            AccountEvent::ChatUnreadable(chat) => {
+                self.unreadable.insert(chat);
+            }
             AccountEvent::Chats { chats, cached } => {
                 self.on_chats(chats, cached);
                 if self.section == Section::Unread {

@@ -11964,3 +11964,39 @@ fn channel_posts_keep_their_right_edge_in_the_window() {
     assert_eq!(first, later, "posts grew wider frame by frame");
     assert!(later <= h.size.x - 14.0, "{later} past {}", h.size.x);
 }
+
+#[test]
+fn a_refused_chat_says_why_under_the_header_and_offers_teams() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        for width in CHAT_ACTION_WIDTHS {
+            let mut h = themed(&theme, width);
+            if let Some(chat) = h.app.chats.iter_mut().find(|c| c.id == GRACE_CHAT) {
+                chat.web_url = Some("https://teams.microsoft.com/l/chat/x".into());
+            }
+            h.app.unreadable.insert(GRACE_CHAT.into());
+            h.act(Action::OpenConversation(ConversationId::Chat(
+                GRACE_CHAT.into(),
+            )));
+            h.frames(3);
+            let band = chaat::theme::HEADER_HEIGHT..chaat::theme::HEADER_HEIGHT + 34.0;
+            let notice = painted_shapes(&h).into_iter().any(|shape| match shape {
+                egui::epaint::Shape::Text(t) => {
+                    t.galley
+                        .job
+                        .text
+                        .contains("doesn't allow reading this chat")
+                        && band.contains(&shape.visual_bounding_rect().center().y)
+                }
+                _ => false,
+            });
+            assert!(
+                notice,
+                "the line shows under the header ({theme:?}, {width})"
+            );
+            assert!(
+                banner_text(&h, "Open in Teams").is_some(),
+                "it offers Open in Teams ({theme:?}, {width})"
+            );
+        }
+    }
+}

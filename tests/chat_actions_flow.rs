@@ -325,3 +325,38 @@ async fn meeting_by_id_emits_join_url_and_none() {
     });
     assert_eq!((id.as_str(), url), ("999999999", None));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_chat_is_reported_once_and_not_asked_again() {
+    let server = mock_server().await;
+    let messages = format!("/v1.0/chats/{CHAT}/messages");
+    Mock::given(method("GET"))
+        .and(path(messages.clone()))
+        .respond_with(ResponseTemplate::new(403).set_body_json(error_body()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(pins_path()))
+        .respond_with(ResponseTemplate::new(403).set_body_json(error_body()))
+        .mount(&server)
+        .await;
+    let session = signed_in(&server).await;
+    session.backend.send(AccountCommand::Fetch {
+        resource: Resource::Messages(chaat::model::ConversationId::Chat(CHAT.into())),
+        trigger: Trigger::Opened,
+    });
+    let chat = wait_for(&session.backend, 10, |e| match e {
+        AccountEvent::ChatUnreadable(chat) => Some(chat),
+        AccountEvent::Error(text) => panic!("a toast for a refused chat: {text}"),
+        _ => None,
+    });
+    assert_eq!(chat, CHAT);
+    assert_eq!(requests_to(&server, &messages, "GET").await.len(), 1);
+    // The chat's pins are not asked for once Graph refused the chat.
+    session.backend.send(AccountCommand::Fetch {
+        resource: Resource::Pins(CHAT.into()),
+        trigger: Trigger::Opened,
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(requests_to(&server, &pins_path(), "GET").await.is_empty());
+}

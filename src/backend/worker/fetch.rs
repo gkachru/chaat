@@ -5,6 +5,17 @@ use super::*;
 impl Worker {
     pub(super) fn fetch(&mut self, resource: Resource, trigger: Trigger) {
         let Some(account) = &self.account else { return };
+        if let Some(chat) = refused_chat(&resource)
+            && account
+                .unreadable
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(chat)
+        {
+            // Graph refused this chat already; asking again only repeats
+            // the refusal. The app shows why instead.
+            return;
+        }
         if !self
             .freshness
             .claim(resource.clone(), trigger, Instant::now())
@@ -33,6 +44,7 @@ impl Worker {
         let record = account.record.clone();
         let links = Arc::clone(&self.older_links);
         let reachable = Arc::clone(&self.reachable);
+        let unreadable = Arc::clone(&account.unreadable);
         tokio::spawn(async move {
             use std::sync::atomic::Ordering;
             out.send(AccountEvent::Loading(resource.clone(), true));
@@ -70,6 +82,17 @@ impl Worker {
                     }
                     (Resource::MyPresence | Resource::Calendar, GraphError::Forbidden { .. }) => {
                         log::info!("{resource:?} is not permitted for this account");
+                    }
+                    (_, GraphError::Forbidden { .. }) if refused_chat(&resource).is_some() => {
+                        // One quiet line in the chat instead of a toast on
+                        // every open: the code says why, the id stays out.
+                        log::warn!("{}: {error}", describe(&resource));
+                        let chat = refused_chat(&resource).unwrap_or_default().to_owned();
+                        unreadable
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .insert(chat.clone());
+                        out.send(AccountEvent::ChatUnreadable(chat));
                     }
                     _ => out.error(describe(&resource), &error),
                 }
@@ -384,4 +407,13 @@ pub(super) async fn fetch_resource(
         },
     }
     Ok(())
+}
+
+/// The chat a chat-only read is for: its messages or its pins. A 403 on
+/// either means Graph will not let this account read the chat.
+fn refused_chat(resource: &Resource) -> Option<&str> {
+    match resource {
+        Resource::Messages(ConversationId::Chat(chat)) | Resource::Pins(chat) => Some(chat),
+        _ => None,
+    }
 }

@@ -351,16 +351,38 @@ async fn error_detail(response: reqwest::Response) -> (String, Vec<String>) {
         .and_then(|e| e.message.as_deref())
         .map(refused_users)
         .unwrap_or_default();
-    let code = error
-        .and_then(|e| e.code)
-        .filter(|code| {
-            code.len() < 80
-                && code
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-        })
-        .unwrap_or_else(|| "unknown".into());
+    let Some(error) = error else {
+        return ("unknown".into(), refused);
+    };
+    let mut code = safe_code(error.code.as_deref())
+        .unwrap_or("unknown")
+        .to_owned();
+    // Graph sometimes says more in nested inner errors: keep the deepest
+    // code (only a code, never its message) after the outer one.
+    let mut inner = error.inner_error.as_deref();
+    let mut deepest = None;
+    while let Some(detail) = inner {
+        deepest = safe_code(detail.code.as_deref()).or(deepest);
+        inner = detail.inner_error.as_deref();
+    }
+    if let Some(deepest) = deepest
+        && deepest != code
+    {
+        code = format!("{code}, {deepest}");
+    }
     (code, refused)
+}
+
+/// A Graph error code that is safe to show and log: short, and only
+/// letters, digits, `_` and `.`, so it cannot quote request data.
+fn safe_code(code: Option<&str>) -> Option<&str> {
+    code.filter(|code| {
+        !code.is_empty()
+            && code.len() < 80
+            && code
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    })
 }
 
 /// The user ids in Graph's "Subscription failed for some users. Remove the
@@ -599,5 +621,41 @@ mod tests {
             }
         );
         assert!(!error.to_string().contains("ada@"));
+    }
+
+    #[tokio::test]
+    async fn forbidden_adds_the_deepest_inner_code() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": "Forbidden",
+                    "message": "ada@contoso.com is not in the chat",
+                    "innerError": {
+                        "code": "UserNotInTenant",
+                        "message": "secret",
+                        "innerError": {"code": "bad code with spaces", "date": "x"}
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+        let graph = Graph::with_base(
+            reqwest::Client::new(),
+            testing::session("at", &server.uri()).await,
+            &server.uri(),
+        );
+        let error = graph
+            .get::<serde_json::Value>("chats/c/messages")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            GraphError::Forbidden {
+                code: "Forbidden, UserNotInTenant".into()
+            }
+        );
+        let text = error.to_string();
+        assert!(!text.contains("ada@") && !text.contains("secret"), "{text}");
     }
 }

@@ -79,6 +79,7 @@ impl Worker {
                     )),
                     record: record.clone(),
                     store,
+                    unreadable: Arc::default(),
                 });
                 self.out.send(AccountEvent::Auth(AuthStatus::SignedIn {
                     account: record.id.clone(),
@@ -223,6 +224,7 @@ impl Worker {
             )),
             record: record.clone(),
             store: Arc::clone(&store),
+            unreadable: Arc::default(),
         });
         self.store = Some(Arc::clone(&store));
         self.expired = None;
