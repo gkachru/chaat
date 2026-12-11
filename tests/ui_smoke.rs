@@ -12000,3 +12000,28 @@ fn a_refused_chat_says_why_under_the_header_and_offers_teams() {
         }
     }
 }
+
+#[test]
+fn the_unread_note_keeps_a_margin_above_the_bottom_edge() {
+    for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+        for width in CHAT_ACTION_WIDTHS {
+            let mut h = themed(&theme, width);
+            h.act(Action::Navigate(Section::Unread));
+            h.frames(3);
+            let note = find_text(
+                &h,
+                "Shows messages Chaat has loaded. Channels need live updates.",
+            );
+            let bottom = note
+                .iter()
+                .map(|t| t.pos.y + t.galley.rect.bottom())
+                .next()
+                .unwrap_or_else(|| panic!("the note shows ({theme:?}, {width})"));
+            assert!(
+                h.size.y - bottom >= 14.0,
+                "the note clears the bottom edge: {} ({theme:?}, {width})",
+                h.size.y - bottom
+            );
+        }
+    }
+}

@@ -7,9 +7,7 @@ impl App {
         self.settings_page = None;
         if self.section != section {
             if self.section == Section::Unread {
-                // Cards marked read stay listed only for the visit.
-                self.unread_view.read.clear();
-                self.unread_view.kept.clear();
+                // Undo reaches only Mark reads of this visit.
                 self.unread_view.undo.clear();
                 self.unread_view.reply = None;
             }

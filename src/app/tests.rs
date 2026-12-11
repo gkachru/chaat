@@ -2329,8 +2329,7 @@ fn mark_all_read_also_reads_chats_marked_unread_and_leaves_nothing_listed() {
         many,
         [["19:a".to_owned(), "19:b".to_owned(), "19:c".to_owned()]]
     );
-    // Nothing stays dimmed: the section is all caught up.
-    assert!(app.unread_view.read.is_empty());
+    // The section is all caught up.
     assert!(app.unread_cards().is_empty());
     assert!(!app.chats[2].marked_unread);
 }
@@ -2353,7 +2352,7 @@ fn mark_all_read_marks_only_the_given_chats() {
 }
 
 #[test]
-fn marking_a_card_read_keeps_it_listed_until_the_section_is_left() {
+fn marking_a_card_read_removes_it_at_once() {
     let (mut app, mut commands) = unread_app_with(&["19:a", "19:b"]);
     let ctx = egui::Context::default();
     app.apply(Action::Navigate(Section::Unread), &ctx);
@@ -2368,11 +2367,31 @@ fn marking_a_card_read_keeps_it_listed_until_the_section_is_left() {
     let (single, many) = mark_read_commands(&mut commands);
     assert_eq!(single, ["19:a"]);
     assert!(many.is_empty());
-    assert_eq!(app.unread_cards().len(), 2);
-    assert!(app.unread_view.read.contains(&(0, "19:a".to_owned())));
-    app.apply(Action::Navigate(Section::Chats), &ctx);
-    assert!(app.unread_view.read.is_empty());
-    assert_eq!(app.unread_cards().len(), 1);
+    let cards = app.unread_cards();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].id(), "19:b");
+}
+
+#[test]
+fn mark_all_read_after_one_card_leaves_nothing_listed() {
+    let (mut app, mut commands) = unread_app_with(&["19:a", "19:b"]);
+    let ctx = egui::Context::default();
+    app.apply(Action::Navigate(Section::Unread), &ctx);
+    let _ = sent(&mut commands);
+    app.apply(
+        Action::MarkUnreadCardRead {
+            account: 0,
+            chat: "19:a".into(),
+        },
+        &ctx,
+    );
+    app.apply(
+        Action::MarkAllRead {
+            chats: vec![(0, "19:b".into())],
+        },
+        &ctx,
+    );
+    assert!(app.unread_cards().is_empty());
 }
 
 #[test]
@@ -2669,10 +2688,7 @@ fn mark_read_clears_a_channel_locally_and_saves() {
     };
     assert_eq!(saved.keys().collect::<Vec<_>>(), [&channel_id(1)]);
     assert!(!app.unread_channels.contains_key(&channel_id(0)));
-    // The card stays listed, dimmed, until the section is left.
-    assert!(app.unread_cards().iter().any(|c| c.id() == channel_id(0)));
-    assert!(app.unread_view.read.contains(&(0, channel_id(0))));
-    app.apply(Action::Navigate(Section::Chats), &ctx);
+    // The card leaves the list at once.
     assert!(!app.unread_cards().iter().any(|c| c.id() == channel_id(0)));
 }
 
@@ -2856,9 +2872,10 @@ fn replying_from_a_card_sends_in_its_account_and_marks_it_read() {
             .iter()
             .any(|c| matches!(c, AccountCommand::MarkRead(id) if id == "19:z"))
     );
-    // The card stays listed, dimmed, and the other account's card is untouched.
-    assert!(app.unread_view.read.contains(&(1, "19:z".to_owned())));
-    assert_eq!(app.unread_cards().len(), 2);
+    // The card leaves the list; the other account's card is untouched.
+    let cards = app.unread_cards();
+    assert_eq!(cards.len(), 1);
+    assert_ne!(cards[0].id(), "19:z");
     // An empty reply does nothing.
     app.apply(
         Action::ReplyFromCard {
@@ -2990,12 +3007,11 @@ fn unread_keys_select_mark_read_reply_and_undo() {
     // Space marks the selected card read and selects the next.
     press_key(&ctx, &mut app, Key::Space);
     assert_eq!(selected(&app), chat("19:b"));
-    assert!(app.unread_view.read.contains(&(0, "19:a".to_owned())));
+    assert!(!app.unread_cards().iter().any(|c| c.id() == "19:a"));
     let (single, _) = mark_read_commands(&mut commands);
     assert_eq!(single, ["19:a"]);
     // U marks the chat unread again.
     press_key(&ctx, &mut app, Key::U);
-    assert!(app.unread_view.read.is_empty());
     assert!(
         app.chats
             .iter()
@@ -3289,5 +3305,5 @@ fn undo_gives_a_channel_its_posts_back() {
     assert!(account_commands(&mut commands).iter().any(
         |c| matches!(c, AccountCommand::SaveUnreadChannels(s) if s.contains_key(&channel_id(0)))
     ));
-    assert!(app.unread_view.read.is_empty());
+    assert!(app.unread_cards().iter().any(|c| c.id() == channel_id(0)));
 }

@@ -167,12 +167,6 @@ impl App {
         let Some(undo) = self.unread_view.undo.pop() else {
             return;
         };
-        self.unread_view
-            .read
-            .remove(&(undo.account, undo.chat.clone()));
-        self.unread_view
-            .kept
-            .retain(|k| !(k.account == undo.account && k.id() == undo.chat));
         if undo.account >= self.accounts.len() {
             return;
         }
@@ -198,8 +192,7 @@ impl App {
     }
 
     /// The conversation Alt Shift Down opens: the top card under the default
-    /// filters, not snoozed (the list leaves those out), muted or read this
-    /// visit.
+    /// filters, not snoozed (the list leaves those out) or muted.
     pub(super) fn next_unread_card(&self) -> Option<Card> {
         let now = crate::time::now();
         let cards = self.unread_cards();
@@ -211,13 +204,7 @@ impl App {
             crate::time::local_offset_ms(now),
         )
         .into_iter()
-        .find(|c| {
-            !c.muted
-                && !self
-                    .unread_view
-                    .read
-                    .contains(&(c.account, c.id().to_owned()))
-        })
+        .find(|c| !c.muted)
         .cloned()
     }
 

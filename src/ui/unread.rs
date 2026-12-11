@@ -33,11 +33,6 @@ pub struct UnreadView {
     pub expanded: HashSet<String>,
     /// Whether the "Muted" group is open.
     pub muted_open: bool,
-    /// Cards read during this visit (account index, chat id): they stay
-    /// listed, dimmed, until the section is left.
-    pub read: HashSet<(usize, String)>,
-    /// Copies of those cards, for the ones that are no longer unread.
-    pub kept: Vec<Card>,
     /// The card picked in the sidebar list (account index, conversation): it
     /// gets an accent border. Nothing is marked read by picking it.
     pub selected: Option<(usize, ConversationId)>,
@@ -347,6 +342,8 @@ fn clear_filters(filter: &mut Filter) {
 
 /// The sidebar: search, summary, then the filter row.
 /// The short note at the bottom of the sidebar, and its tooltip.
+/// Space under the note, so it clears the window's bottom edge.
+const NOTE_BOTTOM: f32 = 16.0;
 const NOTE: &str = "Shows messages Chaat has loaded. Channels need live updates.";
 const NOTE_DETAIL: &str = "Opening this section loads the newest messages of chats that changed. A channel shows its new posts when a live updates plugin reported them.";
 
@@ -452,7 +449,9 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         palette.dim,
         (ui.available_width() - 20.0).max(1.0),
     );
-    let note_height = note.size().y + 16.0;
+    // Room for the gap above the note, the margin below it, and egui's
+    // spacing between the list, the gap and the note.
+    let note_height = note.size().y + 8.0 + NOTE_BOTTOM + 2.0 * ui.spacing().item_spacing.y;
     egui::ScrollArea::vertical()
         .id_salt("unread-list")
         .auto_shrink([false, false])
@@ -461,19 +460,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             let view = &app.unread_view;
             let row = |ui: &mut egui::Ui, card: &Card| -> bool {
                 let selected = view.selected == Some((card.account, card.conversation.clone()));
-                let read = view
-                    .read
-                    .contains(&(card.account, chat_id(card).to_owned()));
-                list_item(
-                    ui,
-                    &palette,
-                    card,
-                    looks.get(card.account),
-                    selected,
-                    read,
-                    now,
-                )
-                .clicked()
+                list_item(ui, &palette, card, looks.get(card.account), selected, now).clicked()
             };
             for card in &loud {
                 if row(ui, card) {
@@ -535,6 +522,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             )
             .on_hover_text(NOTE_DETAIL);
         });
+    ui.add_space(NOTE_BOTTOM);
     if toggle_muted {
         app.unread_view.muted_open = !app.unread_view.muted_open;
     }
@@ -572,13 +560,9 @@ fn list_item(
     card: &Card,
     look: Option<&crate::account_look::Look>,
     selected: bool,
-    read: bool,
     now: crate::model::Millis,
 ) -> egui::Response {
     ui.scope(|ui| {
-        if read {
-            ui.set_opacity(0.55);
-        }
         let (row, inner) = widgets::list_row(ui, palette, ROW_HEIGHT, selected, Sense::click());
         if ui.is_rect_visible(row.rect) {
             let (_, dim) = palette.row_text(selected);
@@ -795,10 +779,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             for card in &loud {
                 let expanded = app.unread_view.expanded.contains(&key(card));
-                let read = app
-                    .unread_view
-                    .read
-                    .contains(&(card.account, chat_id(card).to_owned()));
                 let look = looks.get(card.account);
                 let rect = draw_card(
                     ui,
@@ -806,7 +786,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     card,
                     look,
                     expanded,
-                    read,
                     active,
                     now,
                     &mut actions,
@@ -833,10 +812,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if open {
                     for card in &muted {
                         let expanded = app.unread_view.expanded.contains(&key(card));
-                        let read = app
-                            .unread_view
-                            .read
-                            .contains(&(card.account, chat_id(card).to_owned()));
                         let look = looks.get(card.account);
                         let rect = draw_card(
                             ui,
@@ -844,7 +819,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             card,
                             look,
                             expanded,
-                            read,
                             active,
                             now,
                             &mut actions,
@@ -879,8 +853,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     app.actions.extend(actions);
 }
 
-/// One card: header, the newest messages, then its buttons. A card read this
-/// visit is dimmed.
+/// One card: header, the newest messages, then its buttons.
 #[allow(clippy::too_many_arguments)]
 fn draw_card(
     ui: &mut egui::Ui,
@@ -888,7 +861,6 @@ fn draw_card(
     card: &Card,
     look: Option<&crate::account_look::Look>,
     expanded: bool,
-    read: bool,
     active: usize,
     now: crate::model::Millis,
     actions: &mut Vec<Action>,
@@ -905,9 +877,6 @@ fn draw_card(
         egui::Stroke::new(1.0, palette.outline)
     };
     ui.scope(|ui| {
-        if read {
-            ui.set_opacity(0.55);
-        }
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(stroke)
@@ -989,7 +958,6 @@ fn draw_card(
                     app.card_needs_summary(card),
                     snooze,
                     app.unread_view.snoozed,
-                    read,
                     active,
                     now,
                     actions,
@@ -1046,7 +1014,6 @@ fn action_row(
     summarize: bool,
     snooze: Option<&crate::unread::Snooze>,
     snoozed_mode: bool,
-    read: bool,
     active: usize,
     now: crate::model::Millis,
     actions: &mut Vec<Action>,
@@ -1086,7 +1053,7 @@ fn action_row(
                     .font(theme::regular(12.0))
                     .color(palette.dim),
                 );
-            } else if !read {
+            } else {
                 let hint = if card.kind == CardKind::Channel {
                     "Clear this channel on this computer. Teams keeps no read state for channels."
                 } else {
@@ -2003,10 +1970,6 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let snoozed = app.unread_view.snoozed;
-    let read = app
-        .unread_view
-        .read
-        .contains(&(card.account, card.id().to_owned()));
     if o {
         let active = app.active;
         app.actions.extend(open_actions(card, active));
@@ -2015,19 +1978,15 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         return;
     }
     if space {
-        if !read {
-            app.actions.push(Action::MarkUnreadCardRead {
-                account: card.account,
-                chat: card.id().to_owned(),
-            });
-        }
+        app.actions.push(Action::MarkUnreadCardRead {
+            account: card.account,
+            chat: card.id().to_owned(),
+        });
         if let Some(next) = order.get(here.unwrap_or(0) + 1) {
             select(app, next);
         }
     }
-    if r && !read
-        && let Some(root) = card.reply_root()
-    {
+    if r && let Some(root) = card.reply_root() {
         app.unread_view.reply = Some(ReplyBox {
             account: card.account,
             conversation: card.conversation.clone(),
@@ -2037,11 +1996,11 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         });
         app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
     }
-    if s && !read && app.card_needs_summary(card) {
+    if s && app.card_needs_summary(card) {
         app.actions.push(summarize_action(card));
         app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
     }
-    if z && !read {
+    if z {
         egui::Popup::open_id(ctx, snooze_menu_id(card));
         app.unread_view.scroll_to = Some((card.account, card.conversation.clone()));
     }

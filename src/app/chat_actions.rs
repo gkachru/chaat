@@ -69,9 +69,8 @@ impl App {
         self.mark_read(&chat);
     }
 
-    /// The Unread section's cards: every unread chat and channel of the
-    /// accounts shown, then the cards marked read this visit that no longer
-    /// count as unread.
+    /// The Unread section's cards: every unread, unsnoozed chat and channel
+    /// of the accounts shown. A card marked read leaves the list at once.
     pub(crate) fn unread_cards(&self) -> Vec<crate::unread::Card> {
         let now = crate::time::now();
         let mut cards = self.cards_where(|_| true);
@@ -89,7 +88,7 @@ impl App {
     }
 
     /// The unread cards (snoozed ones too) of the chats and channels whose id
-    /// `wanted` accepts, then the cards read this visit.
+    /// `wanted` accepts.
     pub(super) fn cards_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<crate::unread::Card> {
         let shown = self.unread_accounts();
         let mut cards = Vec::new();
@@ -130,35 +129,7 @@ impl App {
                     .filter(|card| wanted(card.id())),
             );
         }
-        for kept in &self.unread_view.kept {
-            let listed = cards
-                .iter()
-                .any(|c| c.account == kept.account && c.conversation == kept.conversation);
-            if !listed && shown.contains(&kept.account) && wanted(kept.id()) {
-                cards.push(kept.clone());
-            }
-        }
         cards
-    }
-
-    /// Notes that the person read these cards this visit, keeping a copy of
-    /// each so it stays listed, dimmed, until the section is left.
-    fn remember_read_cards(&mut self, chats: &[(usize, String)]) {
-        let cards = self.unread_cards();
-        for (account, chat) in chats {
-            if let Some(card) = cards
-                .iter()
-                .find(|c| c.account == *account && c.id() == chat)
-                && !self
-                    .unread_view
-                    .kept
-                    .iter()
-                    .any(|k| k.account == *account && k.id() == chat)
-            {
-                self.unread_view.kept.push(card.clone());
-            }
-            self.unread_view.read.insert((*account, chat.clone()));
-        }
     }
 
     pub(super) fn apply_mark_unread_card_read(
@@ -167,7 +138,6 @@ impl App {
         chat: String,
         ctx: &egui::Context,
     ) {
-        self.remember_read_cards(&[(account, chat.clone())]);
         let posts = self
             .accounts
             .get(account)
@@ -190,8 +160,6 @@ impl App {
     /// pace the requests. A chat the person kept unread stays unread. The
     /// channels among them are cleared on this device.
     pub(super) fn apply_mark_all_read(&mut self, chats: Vec<(usize, String)>) {
-        // Unlike one card's Mark read, nothing stays dimmed: the person asked
-        // for everything, so the section goes straight to "all caught up".
         self.overlay = None;
         let (channels, chats): (Vec<_>, Vec<_>) = chats
             .into_iter()

@@ -1150,8 +1150,8 @@ pub enum Action {
     UnhideChat(String),
     MarkChatUnread(String),
     MarkChatRead(String),
-    /// Mark read from an Unread card (account index, chat id). The card stays
-    /// listed, dimmed, until the section is left.
+    /// Mark read from an Unread card (account index, chat id). The card
+    /// leaves the list; U brings it back.
     MarkUnreadCardRead {
         account: usize,
         chat: String,
